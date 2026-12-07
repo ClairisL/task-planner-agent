@@ -472,6 +472,35 @@ body {
   background: var(--primary-soft);
 }
 
+.attachment-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  color: var(--primary);
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.attachment-remove {
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.upload-btn {
+  height: 46px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .chat-input-bar {
   display: flex;
   gap: 10px;

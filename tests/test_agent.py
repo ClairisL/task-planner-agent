@@ -133,3 +133,23 @@ def test_bot_and_health_endpoints() -> None:
         assert len(data["plan"]["tasks"]) >= 4
     finally:
         client.delete("/api/sessions/bot_test_user")
+
+
+def test_file_upload_endpoint() -> None:
+    client = TestClient(app)
+
+    res = client.post(
+        "/api/upload",
+        files={"file": ("syllabus.md", "# 课程作业要求\n1. 完成智能体设计\n2. 准备PPT".encode("utf-8"), "text/markdown")},
+    )
+    assert res.status_code == 200
+    payload = res.json()
+    assert payload["ok"] is True
+    assert payload["filename"] == "syllabus.md"
+    assert "完成智能体设计" in payload["content"]
+
+    bad_res = client.post(
+        "/api/upload",
+        files={"file": ("malware.exe", b"MZ", "application/octet-stream")},
+    )
+    assert bad_res.status_code == 400

@@ -46,11 +46,23 @@
             <button class="chip" data-prompt="我想用两周时间从零学会 FastAPI 并做出一个个人项目，请帮我拆解任务">🚀 两周技术学习路线</button>
           </div>
 
+          <div id="attachmentBar" class="attachment-bar hidden">
+            <span id="attachmentLabel" class="attachment-label"></span>
+            <button id="removeAttachmentBtn" type="button" class="attachment-remove" title="移除附件">&times;</button>
+          </div>
+
           <form id="chatForm" class="chat-input-bar">
+            <input
+              type="file"
+              id="fileInput"
+              class="hidden"
+              accept=".txt,.md,.csv,.json,.log,.pdf,.docx"
+            />
+            <button id="uploadBtn" type="button" class="btn-outline upload-btn" title="导入 TXT / MD / PDF / DOCX 文件">📎 导入文件</button>
             <textarea
               id="chatInput"
               rows="2"
-              placeholder="输入你的目标或调整指令（Enter 发送，Shift+Enter 换行）..."
+              placeholder="输入你的目标或调整指令，也可导入文件让智能体拆解（Enter 发送，Shift+Enter 换行）..."
             ></textarea>
             <button id="sendBtn" type="submit" class="btn-primary send-btn">发送</button>
           </form>

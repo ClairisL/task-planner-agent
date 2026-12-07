@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent.bot_adapter import process_feishu_message_event
 from agent.core import TaskPlanningAgent
+from agent.file_parser import extract_text_from_bytes
 from agent.memory import SessionMemory
 from agent.models import TaskStatus
 from agent.tools import ToolExecutor, render_plan_ics, render_plan_markdown
@@ -94,6 +95,27 @@ def delete_session(session_id: str) -> dict[str, bool]:
     if not deleted:
         raise HTTPException(status_code=404, detail="会话不存在")
     return {"ok": True}
+
+
+@app.post("/api/upload")
+async def upload_file(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Extract text from uploaded TXT/MD/CSV/JSON/PDF/DOCX for agent planning."""
+    raw = await file.read()
+    if len(raw) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件大小不能超过 10MB")
+
+    filename = file.filename or "uploaded.txt"
+    try:
+        content = extract_text_from_bytes(filename, raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "ok": True,
+        "filename": filename,
+        "char_count": len(content),
+        "content": content,
+    }
 
 
 @app.post("/api/chat")

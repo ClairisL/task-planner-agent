@@ -2,6 +2,7 @@ const state = {
   currentSessionId: null,
   currentSession: null,
   hasEnvKey: false,
+  pendingAttachment: null,
   settings: {
     apiKey: localStorage.getItem("tp_api_key") || "",
     baseUrl: localStorage.getItem("tp_base_url") || "https://api.deepseek.com",
@@ -20,6 +21,11 @@ const els = {
   chatForm: document.getElementById("chatForm"),
   chatInput: document.getElementById("chatInput"),
   sendBtn: document.getElementById("sendBtn"),
+  fileInput: document.getElementById("fileInput"),
+  uploadBtn: document.getElementById("uploadBtn"),
+  attachmentBar: document.getElementById("attachmentBar"),
+  attachmentLabel: document.getElementById("attachmentLabel"),
+  removeAttachmentBtn: document.getElementById("removeAttachmentBtn"),
   quickPrompts: document.getElementById("quickPrompts"),
   planSummaryText: document.getElementById("planSummaryText"),
   statusFilter: document.getElementById("statusFilter"),
@@ -423,15 +429,69 @@ async function updateTaskStatus(taskId, status) {
   }
 }
 
-async function sendMessage(text) {
-  const content = text.trim();
-  if (!content) return;
+function clearAttachment() {
+  state.pendingAttachment = null;
+  els.fileInput.value = "";
+  els.attachmentBar.classList.add("hidden");
+  els.attachmentLabel.textContent = "";
+}
 
+async function handleFileSelected(file) {
+  if (!file) return;
+  els.uploadBtn.disabled = true;
+  els.uploadBtn.textContent = "解析中...";
+
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch("/api/upload", {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "文件解析失败");
+    }
+
+    state.pendingAttachment = {
+      filename: data.filename,
+      charCount: data.char_count,
+      content: data.content,
+    };
+    els.attachmentLabel.textContent = `📎 已导入：${data.filename}（${data.char_count} 字）`;
+    els.attachmentBar.classList.remove("hidden");
+  } catch (err) {
+    alert(`导入失败：${err.message}`);
+    clearAttachment();
+  } finally {
+    els.uploadBtn.disabled = false;
+    els.uploadBtn.textContent = "📎 导入文件";
+  }
+}
+
+async function sendMessage(text) {
+  let userText = text.trim();
+  const attachment = state.pendingAttachment;
+  if (!userText && !attachment) return;
+
+  if (!userText && attachment) {
+    userText = `请根据我导入的文件《${attachment.filename}》的内容，帮我拆解并制定详细的任务规划。`;
+  }
+
+  const displayContent = attachment
+    ? `${userText}\n\n[附件: ${attachment.filename} (${attachment.charCount} 字)]`
+    : userText;
+
+  const fullPrompt = attachment
+    ? `${userText}\n\n以下是导入文件《${attachment.filename}》的提取内容：\n---\n${attachment.content}\n---`
+    : userText;
+
+  clearAttachment();
   els.sendBtn.disabled = true;
   els.chatInput.value = "";
 
   if (state.currentSession) {
-    state.currentSession.messages.push({ role: "user", content, trace: [] });
+    state.currentSession.messages.push({ role: "user", content: displayContent, trace: [] });
     renderMessages(state.currentSession.messages);
   }
 
@@ -447,7 +507,7 @@ async function sendMessage(text) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         session_id: state.currentSessionId,
-        message: content,
+        message: fullPrompt,
         api_key: state.settings.apiKey || null,
         base_url: state.settings.baseUrl || null,
         model: state.settings.model || null,
@@ -488,6 +548,17 @@ els.exportIcsBtn.addEventListener("click", () => {
   if (!state.currentSessionId) return;
   window.open(`/api/sessions/${state.currentSessionId}/export.ics`, "_blank");
 });
+
+els.uploadBtn.addEventListener("click", () => {
+  els.fileInput.click();
+});
+
+els.fileInput.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (file) handleFileSelected(file);
+});
+
+els.removeAttachmentBtn.addEventListener("click", clearAttachment);
 
 els.chatForm.addEventListener("submit", (e) => {
   e.preventDefault();
