@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaskPilot · AI 任务规划智能体</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-root">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="toggleSidebarBtn" class="icon-pill-btn" title="展开/收起历史记录">☰</button>
+        <div class="brand">
+          <div class="brand-logo">TP</div>
+          <span class="brand-title">TaskPilot</span>
+          <span class="brand-divider">·</span>
+          <span id="currentSessionTitle" class="session-title-top">新任务规划</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="modeBadge" class="mode-badge demo">免 Key 演示模式</div>
+        <button id="openSettingsBtn" class="btn-outline">⚙️ API 设置</button>
+      </div>
+    </header>
+
+    <!-- Main Body -->
+    <div id="workspaceLayout" class="workspace-layout">
+      <!-- Collapsible Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <button id="newSessionBtn" class="btn-primary full-width">+ 新建规划会话</button>
+        <div class="sidebar-label">历史规划记录</div>
+        <div id="sessionList" class="session-list"></div>
+      </aside>
+
+      <!-- Left: Chat & Trace -->
+      <main class="chat-panel">
+        <div id="chatMessages" class="chat-messages"></div>
+
+        <div class="composer-wrap">
+          <div class="quick-prompts" id="quickPrompts">
+            <button class="chip" data-prompt="帮我制定一个「5天内完成AI智能体课程作业并准备答辩PPT」的详细任务计划">🎓 课程作业与答辩规划</button>
+            <button class="chip" data-prompt="我下周要考数据库期末考试，帮我安排一个7天复习冲刺计划">📚 7天期末复习计划</button>
+            <button class="chip" data-prompt="我想用两周时间从零学会 FastAPI 并做出一个个人项目，请帮我拆解任务">🚀 两周技术学习路线</button>
+          </div>
+
+          <form id="chatForm" class="chat-input-bar">
+            <textarea
+              id="chatInput"
+              rows="2"
+              placeholder="输入你的目标或调整指令（Enter 发送，Shift+Enter 换行）..."
+            ></textarea>
+            <button id="sendBtn" type="submit" class="btn-primary send-btn">发送</button>
+          </form>
+        </div>
+      </main>
+
+      <!-- Right: Visual Task Board -->
+      <section class="board-panel">
+        <div class="board-header">
+          <div class="board-title-group">
+            <h2>任务看板</h2>
+            <p id="planSummaryText" class="board-subtitle">暂无规划，请在左侧输入目标</p>
+          </div>
+          <div class="board-actions">
+            <select id="statusFilter" class="select-sm">
+              <option value="all">全部状态</option>
+              <option value="todo">待办</option>
+              <option value="in_progress">进行中</option>
+              <option value="done">已完成</option>
+            </select>
+            <button id="exportIcsBtn" class="btn-outline-sm" disabled title="导出到手机/电脑日历">📅 日历</button>
+            <button id="exportBtn" class="btn-outline-sm" disabled title="导出 Markdown 清单">📄 MD</button>
+          </div>
+        </div>
+
+        <div id="statsBar" class="stats-bar hidden">
+          <div class="stat-card">
+            <span class="stat-label">完成进度</span>
+            <strong id="statProgress">0%</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">任务完成</span>
+            <strong id="statCount">0 / 0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">预估总工时</span>
+            <strong id="statHours">0h</strong>
+          </div>
+        </div>
+
+        <div id="progressTrack" class="progress-track hidden">
+          <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+        </div>
+
+        <div id="taskBoard" class="task-board">
+          <div class="empty-board">
+            <div class="empty-icon">📋</div>
+            <p>智能体生成规划后，这里会实时展示可交互的任务清单、优先级、依赖关系与工时统计，并支持一键导入手机/电脑日历。</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>DeepSeek API 设置</h3>
+        <button id="closeSettingsBtn" class="icon-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="toggle-row">
+          <input type="checkbox" id="demoModeToggle" />
+          <span>启用免 Key 演示模式（无需联网或 API Key，用于离线测试/演示）</span>
+        </label>
+
+        <div class="form-group">
+          <label for="apiKeyInput">DeepSeek API Key</label>
+          <input type="password" id="apiKeyInput" placeholder="sk-...（仅保存在当前浏览器本地）" />
+          <small id="envKeyHint" class="hint"></small>
+        </div>
+
+        <div class="form-group">
+          <label for="baseUrlInput">API Base URL</label>
+          <input type="text" id="baseUrlInput" value="https://api.deepseek.com" />
+        </div>
+
+        <div class="form-group">
+          <label for="modelInput">模型名称</label>
+          <input type="text" id="modelInput" value="deepseek-chat" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="saveSettingsBtn" class="btn-primary">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

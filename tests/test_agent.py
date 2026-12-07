@@ -1,0 +1,135 @@
+"""Automated tests for the Task Planning Agent."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from agent.memory import SessionMemory
+from agent.tools import ToolExecutor
+from app import app
+
+
+def test_tool_executor_lifecycle() -> None:
+    tmp_dir = Path(__file__).resolve().parent / ".tmp_test_data"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        memory = SessionMemory(tmp_dir)
+        session = memory.create_session("测试规划")
+        executor = ToolExecutor(session=session, exports_dir=memory.exports_dir)
+
+        dt_res = executor.execute("get_current_datetime", {})
+        assert dt_res["ok"] is True
+        assert len(dt_res["upcoming_7_days"]) == 7
+
+        plan_res = executor.execute(
+            "create_plan",
+            {
+                "goal": "完成课程作业",
+                "summary": "分三步推进",
+                "tasks": [
+                    {"id": "T1", "title": "需求梳理", "priority": "high", "estimated_hours": 1.5},
+                    {"id": "T2", "title": "编码实现", "priority": "high", "estimated_hours": 3.0, "dependencies": ["T1"]},
+                ],
+            },
+        )
+        assert plan_res["ok"] is True
+        assert plan_res["task_count"] == 2
+
+        add_res = executor.execute("add_tasks", {"tasks": [{"title": "测试验收", "estimated_hours": 1.0}]})
+        assert add_res["ok"] is True
+        assert add_res["total_tasks"] == 3
+
+        upd_res = executor.execute("update_task", {"task_id": "T1", "status": "done"})
+        assert upd_res["ok"] is True
+        assert upd_res["updated_task"]["status"] == "done"
+
+        wl_res = executor.execute("calculate_workload", {})
+        assert wl_res["ok"] is True
+        assert wl_res["done"] == 1
+        assert wl_res["total_hours"] == 5.5
+        assert wl_res["remaining_hours"] == 4.0
+
+        exp_res = executor.execute("export_plan_markdown", {"filename": "test_plan"})
+        assert exp_res["ok"] is True
+        assert Path(exp_res["path"]).exists()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_fastapi_demo_flow() -> None:
+    client = TestClient(app)
+
+    res = client.get("/")
+    assert res.status_code == 200
+
+    cfg = client.get("/api/config/status")
+    assert cfg.status_code == 200
+
+    create_res = client.post("/api/sessions")
+    assert create_res.status_code == 200
+    session_id = create_res.json()["session"]["session_id"]
+
+    try:
+        chat_res = client.post(
+            "/api/chat",
+            json={
+                "session_id": session_id,
+                "message": "帮我制定一个3天完成Python大作业的计划",
+                "demo_mode": True,
+            },
+        )
+        assert chat_res.status_code == 200
+        payload = chat_res.json()
+        assert len(payload["trace"]) >= 4
+        assert len(payload["session"]["plan"]["tasks"]) >= 4
+
+        patch_res = client.patch(
+            f"/api/sessions/{session_id}/tasks/T1",
+            json={"status": "done"},
+        )
+        assert patch_res.status_code == 200
+        tasks = patch_res.json()["session"]["plan"]["tasks"]
+        assert tasks[0]["status"] == "done"
+
+        exp_res = client.get(f"/api/sessions/{session_id}/export")
+        assert exp_res.status_code == 200
+        assert "# 任务规划：" in exp_res.text
+
+        ics_res = client.get(f"/api/sessions/{session_id}/export.ics")
+        assert ics_res.status_code == 200
+        assert "BEGIN:VCALENDAR" in ics_res.text
+        assert "BEGIN:VEVENT" in ics_res.text
+    finally:
+        client.delete(f"/api/sessions/{session_id}")
+
+
+def test_bot_and_health_endpoints() -> None:
+    client = TestClient(app)
+
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    challenge_res = client.post(
+        "/api/bot/feishu",
+        json={"type": "url_verification", "challenge": "abc123xyz"},
+    )
+    assert challenge_res.status_code == 200
+    assert challenge_res.json()["challenge"] == "abc123xyz"
+
+    try:
+        webhook_res = client.post(
+            "/api/bot/webhook",
+            json={"user_id": "test_user", "message": "制定一个2天复习计划", "demo_mode": True},
+        )
+        assert webhook_res.status_code == 200
+        data = webhook_res.json()
+        assert data["ok"] is True
+        assert data["plan"] is not None
+        assert len(data["plan"]["tasks"]) >= 4
+    finally:
+        client.delete("/api/sessions/bot_test_user")
