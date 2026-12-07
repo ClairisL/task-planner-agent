@@ -44,6 +44,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                                 "title": {"type": "string", "description": "简洁明确的任务标题"},
                                 "description": {"type": "string", "description": "具体执行步骤或交付标准"},
                                 "phase": {"type": "string", "description": "所属阶段，如：需求分析、核心开发、测试验收"},
+                                "category": {
+                                    "type": "string",
+                                    "enum": ["fixed", "deadline", "life"],
+                                    "description": "日程类型：fixed(固定课程/会议)、deadline(限期任务/复习/报告)、life(生活/运动/休息)",
+                                },
                                 "priority": {
                                     "type": "string",
                                     "enum": ["high", "medium", "low"],
@@ -51,6 +56,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                                 },
                                 "estimated_hours": {"type": "number", "description": "预估耗时（小时）"},
                                 "due_date": {"type": "string", "description": "建议完成日期（YYYY-MM-DD）"},
+                                "time_slot": {"type": "string", "description": "建议时段，如 09:00–11:00"},
                                 "dependencies": {
                                     "type": "array",
                                     "items": {"type": "string"},
@@ -160,6 +166,9 @@ def _normalize_task_data(raw: dict[str, Any], fallback_id: str) -> TaskItem:
     status = raw.get("status", "todo")
     if status not in ("todo", "in_progress", "done"):
         status = "todo"
+    category = raw.get("category", "deadline")
+    if category not in ("fixed", "deadline", "life"):
+        category = "deadline"
     try:
         hours = max(0.0, float(raw.get("estimated_hours", 1.0)))
     except (TypeError, ValueError):
@@ -174,9 +183,11 @@ def _normalize_task_data(raw: dict[str, Any], fallback_id: str) -> TaskItem:
         title=str(raw.get("title") or "未命名任务"),
         description=str(raw.get("description") or ""),
         phase=str(raw.get("phase") or "执行阶段"),
+        category=category,
         priority=priority,
         estimated_hours=round(hours, 1),
         due_date=str(raw.get("due_date") or ""),
+        time_slot=str(raw.get("time_slot") or ""),
         dependencies=[str(d) for d in deps],
         status=status,
     )

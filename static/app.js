@@ -3,6 +3,7 @@ const state = {
   currentSession: null,
   hasEnvKey: false,
   pendingAttachment: null,
+  boardView: "both",
   settings: {
     apiKey: localStorage.getItem("tp_api_key") || "",
     baseUrl: localStorage.getItem("tp_base_url") || "https://api.deepseek.com",
@@ -28,16 +29,17 @@ const els = {
   removeAttachmentBtn: document.getElementById("removeAttachmentBtn"),
   quickPrompts: document.getElementById("quickPrompts"),
   planSummaryText: document.getElementById("planSummaryText"),
+  viewSwitch: document.getElementById("viewSwitch"),
   statusFilter: document.getElementById("statusFilter"),
   exportBtn: document.getElementById("exportBtn"),
   exportIcsBtn: document.getElementById("exportIcsBtn"),
-  statsBar: document.getElementById("statsBar"),
-  statProgress: document.getElementById("statProgress"),
-  statCount: document.getElementById("statCount"),
-  statHours: document.getElementById("statHours"),
-  progressTrack: document.getElementById("progressTrack"),
+  emptyBoard: document.getElementById("emptyBoard"),
+  scheduleCard: document.getElementById("scheduleCard"),
+  scheduleBody: document.getElementById("scheduleBody"),
+  todoCard: document.getElementById("todoCard"),
+  todoMetaSummary: document.getElementById("todoMetaSummary"),
   progressFill: document.getElementById("progressFill"),
-  taskBoard: document.getElementById("taskBoard"),
+  todoList: document.getElementById("todoList"),
   modeBadge: document.getElementById("modeBadge"),
   settingsModal: document.getElementById("settingsModal"),
   openSettingsBtn: document.getElementById("openSettingsBtn"),
@@ -344,74 +346,164 @@ function renderMessages(messages) {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 }
 
+const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function formatDayHeading(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return { weekday: "待排期", mmdd: dateStr || "-" };
+  }
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) {
+    return { weekday: "待排期", mmdd: dateStr };
+  }
+  return {
+    weekday: WEEKDAYS_ZH[d.getDay()],
+    mmdd: `${dateStr.slice(5, 7)}/${dateStr.slice(8, 10)}`,
+  };
+}
+
+function formatHourClock(h) {
+  const hrs = Math.floor(h);
+  const mins = Math.round((h - hrs) * 60);
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+function assignFallbackSlot(cursorHour, durationHours) {
+  let start = cursorHour;
+  if (start >= 12 && start < 13) start = 13;
+  if (start >= 18 && start < 19) start = 19;
+  if (start >= 22) start = 19;
+  const dur = Math.max(0.5, Math.min(4, Number(durationHours) || 1));
+  const end = Math.min(22.5, start + dur);
+  return {
+    label: `${formatHourClock(start)}–${formatHourClock(end)}`,
+    nextCursor: end + 0.5,
+  };
+}
+
+function applyBoardVisibility() {
+  const hasPlan = Boolean(state.currentSession?.plan?.tasks?.length);
+  if (!hasPlan) {
+    els.emptyBoard.classList.remove("hidden");
+    els.scheduleCard.classList.add("hidden");
+    els.todoCard.classList.add("hidden");
+    return;
+  }
+  els.emptyBoard.classList.add("hidden");
+  els.scheduleCard.classList.toggle("hidden", state.boardView === "todo");
+  els.todoCard.classList.toggle("hidden", state.boardView === "schedule");
+}
+
 function renderBoard(plan) {
   if (!plan || !Array.isArray(plan.tasks) || plan.tasks.length === 0) {
     els.planSummaryText.textContent = "暂无规划，请在左侧输入目标";
-    els.statsBar.classList.add("hidden");
-    els.progressTrack.classList.add("hidden");
     els.exportBtn.disabled = true;
     els.exportIcsBtn.disabled = true;
-    els.taskBoard.innerHTML = `
-      <div class="empty-board">
-        <div class="empty-icon">📋</div>
-        <p>智能体生成规划后，这里会实时展示可交互的任务清单、优先级、依赖关系与工时统计，并支持一键导入手机/电脑日历。</p>
-      </div>`;
+    applyBoardVisibility();
     return;
   }
 
   els.planSummaryText.textContent = plan.summary || plan.goal;
-  els.statsBar.classList.remove("hidden");
-  els.progressTrack.classList.remove("hidden");
   els.exportBtn.disabled = false;
   els.exportIcsBtn.disabled = false;
+  applyBoardVisibility();
 
+  // 1. Render Schedule Card (grouped by due_date)
+  const grouped = new Map();
+  plan.tasks.forEach((task) => {
+    const key = task.due_date || "待排期";
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(task);
+  });
+
+  const sortedDates = Array.from(grouped.keys()).sort((a, b) => {
+    if (a === "待排期") return 1;
+    if (b === "待排期") return -1;
+    return a.localeCompare(b);
+  });
+
+  els.scheduleBody.innerHTML = "";
+  sortedDates.forEach((dateKey) => {
+    const { weekday, mmdd } = formatDayHeading(dateKey);
+    const dayRow = document.createElement("div");
+    dayRow.className = "schedule-day-row";
+
+    const dayLabel = document.createElement("div");
+    dayLabel.className = "schedule-day-label";
+    dayLabel.innerHTML = `<span class="schedule-weekday">${escapeHtml(weekday)}</span><span class="schedule-date">${escapeHtml(mmdd)}</span>`;
+
+    const slotsWrap = document.createElement("div");
+    slotsWrap.className = "schedule-day-slots";
+
+    let cursorHour = 8;
+    grouped.get(dateKey).forEach((task) => {
+      let slotText = task.time_slot;
+      if (!slotText) {
+        const auto = assignFallbackSlot(cursorHour, task.estimated_hours);
+        slotText = auto.label;
+        cursorHour = auto.nextCursor;
+      }
+
+      const category = ["fixed", "deadline", "life"].includes(task.category) ? task.category : "deadline";
+      const slotEl = document.createElement("div");
+      slotEl.className = `schedule-slot ${category} ${task.status === "done" ? "done" : ""}`;
+      slotEl.title = "点击切换完成状态";
+      slotEl.innerHTML = `
+        <span class="slot-time">${escapeHtml(slotText)}</span>
+        <span class="slot-title">${escapeHtml(task.title)}</span>
+      `;
+      slotEl.addEventListener("click", () => {
+        updateTaskStatus(task.id, task.status === "done" ? "todo" : "done");
+      });
+      slotsWrap.appendChild(slotEl);
+    });
+
+    dayRow.appendChild(dayLabel);
+    dayRow.appendChild(slotsWrap);
+    els.scheduleBody.appendChild(dayRow);
+  });
+
+  // 2. Render To-Do Checklist Card
   const total = plan.tasks.length;
   const done = plan.tasks.filter((t) => t.status === "done").length;
   const pct = total ? Math.round((done / total) * 100) : 0;
   const totalHours = plan.tasks.reduce((acc, t) => acc + (Number(t.estimated_hours) || 0), 0);
 
-  els.statProgress.textContent = `${pct}%`;
-  els.statCount.textContent = `${done} / ${total}`;
-  els.statHours.textContent = `${totalHours.toFixed(1)}h`;
+  els.todoMetaSummary.textContent = `${done} / ${total} 完成 (${pct}%) · 共 ${totalHours.toFixed(1)}h`;
   els.progressFill.style.width = `${pct}%`;
 
   const filter = els.statusFilter.value;
   const visibleTasks = filter === "all" ? plan.tasks : plan.tasks.filter((t) => t.status === filter);
 
-  els.taskBoard.innerHTML = "";
+  els.todoList.innerHTML = "";
   const priorityLabel = { high: "高优先", medium: "中优先", low: "低优先" };
 
   visibleTasks.forEach((task) => {
-    const card = document.createElement("div");
-    card.className = `task-card ${task.status === "done" ? "done" : ""}`;
+    const item = document.createElement("div");
+    item.className = `todo-item ${task.status === "done" ? "done" : ""}`;
     const deps = task.dependencies && task.dependencies.length ? `依赖: ${task.dependencies.join(", ")}` : "";
 
-    card.innerHTML = `
-      <div class="task-top">
-        <div class="task-title-wrap">
+    item.innerHTML = `
+      <input type="checkbox" class="todo-checkbox" ${task.status === "done" ? "checked" : ""} />
+      <div class="todo-item-main">
+        <div class="todo-item-top">
           <span class="task-id">${escapeHtml(task.id)}</span>
-          <span class="task-title">${escapeHtml(task.title)}</span>
+          <span class="todo-item-title">${escapeHtml(task.title)}</span>
         </div>
-        <select class="task-status-select" data-task-id="${escapeHtml(task.id)}">
-          <option value="todo" ${task.status === "todo" ? "selected" : ""}>待办</option>
-          <option value="in_progress" ${task.status === "in_progress" ? "selected" : ""}>进行中</option>
-          <option value="done" ${task.status === "done" ? "selected" : ""}>已完成</option>
-        </select>
-      </div>
-      ${task.description ? `<div class="task-desc">${escapeHtml(task.description)}</div>` : ""}
-      <div class="task-meta">
-        <span class="badge ${task.priority}">${priorityLabel[task.priority] || task.priority}</span>
-        <span class="meta-pill">${escapeHtml(task.phase)}</span>
-        <span class="meta-pill">⏱ ${task.estimated_hours}h</span>
-        ${task.due_date ? `<span class="meta-pill">📅 ${escapeHtml(task.due_date)}</span>` : ""}
-        ${deps ? `<span class="meta-pill">${escapeHtml(deps)}</span>` : ""}
+        ${task.description ? `<div class="todo-item-desc">${escapeHtml(task.description)}</div>` : ""}
+        <div class="todo-item-tags">
+          <span class="badge ${task.priority}">${priorityLabel[task.priority] || task.priority}</span>
+          <span class="meta-pill">⏱ ${task.estimated_hours}h</span>
+          ${task.due_date ? `<span class="meta-pill">📅 ${escapeHtml(task.due_date)}</span>` : ""}
+          ${deps ? `<span class="meta-pill">${escapeHtml(deps)}</span>` : ""}
+        </div>
       </div>
     `;
 
-    card.querySelector(".task-status-select").addEventListener("change", (e) => {
-      updateTaskStatus(task.id, e.target.value);
+    item.querySelector(".todo-checkbox").addEventListener("change", (e) => {
+      updateTaskStatus(task.id, e.target.checked ? "done" : "todo");
     });
-    els.taskBoard.appendChild(card);
+    els.todoList.appendChild(item);
   });
 }
 
@@ -538,6 +630,15 @@ els.toggleSidebarBtn.addEventListener("click", () => {
 
 els.newSessionBtn.addEventListener("click", createNewSession);
 els.statusFilter.addEventListener("change", () => renderBoard(state.currentSession?.plan));
+
+els.viewSwitch.addEventListener("click", (e) => {
+  const btn = e.target.closest(".view-btn");
+  if (!btn) return;
+  state.boardView = btn.dataset.view;
+  els.viewSwitch.querySelectorAll(".view-btn").forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+  applyBoardVisibility();
+});
 
 els.exportBtn.addEventListener("click", () => {
   if (!state.currentSessionId) return;

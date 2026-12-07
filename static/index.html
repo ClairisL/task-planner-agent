@@ -69,48 +69,65 @@
         </div>
       </main>
 
-      <!-- Right: Visual Task Board -->
+      <!-- Right: Schedule + To-Do Dual Board -->
       <section class="board-panel">
         <div class="board-header">
           <div class="board-title-group">
-            <h2>任务看板</h2>
+            <h2>日程与待办</h2>
             <p id="planSummaryText" class="board-subtitle">暂无规划，请在左侧输入目标</p>
           </div>
           <div class="board-actions">
-            <select id="statusFilter" class="select-sm">
-              <option value="all">全部状态</option>
-              <option value="todo">待办</option>
-              <option value="in_progress">进行中</option>
-              <option value="done">已完成</option>
-            </select>
+            <div class="view-switch" id="viewSwitch">
+              <button type="button" class="view-btn active" data-view="both">双栏</button>
+              <button type="button" class="view-btn" data-view="schedule">日程</button>
+              <button type="button" class="view-btn" data-view="todo">待办</button>
+            </div>
             <button id="exportIcsBtn" class="btn-outline-sm" disabled title="导出到手机/电脑日历">📅 日历</button>
             <button id="exportBtn" class="btn-outline-sm" disabled title="导出 Markdown 清单">📄 MD</button>
           </div>
         </div>
 
-        <div id="statsBar" class="stats-bar hidden">
-          <div class="stat-card">
-            <span class="stat-label">完成进度</span>
-            <strong id="statProgress">0%</strong>
+        <div id="boardScrollArea" class="board-scroll-area">
+          <div id="emptyBoard" class="empty-board">
+            <div class="empty-icon">🗓️</div>
+            <p>智能体生成规划后，这里会同步呈现<strong>日程时间表</strong>与<strong>待办清单</strong>，并支持一键导入手机/电脑日历。</p>
           </div>
-          <div class="stat-card">
-            <span class="stat-label">任务完成</span>
-            <strong id="statCount">0 / 0</strong>
-          </div>
-          <div class="stat-card">
-            <span class="stat-label">预估总工时</span>
-            <strong id="statHours">0h</strong>
-          </div>
-        </div>
 
-        <div id="progressTrack" class="progress-track hidden">
-          <div id="progressFill" class="progress-fill" style="width: 0%"></div>
-        </div>
+          <!-- Part 1: Weekly Schedule Card (inspired by user's design) -->
+          <div id="scheduleCard" class="schedule-card hidden">
+            <div class="schedule-banner">
+              <div>
+                <div class="schedule-title">本周计划</div>
+                <div class="schedule-sub">固定事项不会被自动挪动。</div>
+              </div>
+              <div class="schedule-legend">
+                <span class="legend-pill fixed">固定</span>
+                <span class="legend-pill deadline">限期</span>
+                <span class="legend-pill life">生活</span>
+              </div>
+            </div>
+            <div id="scheduleBody" class="schedule-body"></div>
+            <div class="schedule-footer">默认可排时段：08:00–12:00、13:00–18:00、19:00–22:30</div>
+          </div>
 
-        <div id="taskBoard" class="task-board">
-          <div class="empty-board">
-            <div class="empty-icon">📋</div>
-            <p>智能体生成规划后，这里会实时展示可交互的任务清单、优先级、依赖关系与工时统计，并支持一键导入手机/电脑日历。</p>
+          <!-- Part 2: Clean To-Do Checklist Card -->
+          <div id="todoCard" class="todo-card hidden">
+            <div class="todo-card-header">
+              <div class="todo-card-title-row">
+                <h3>待办清单</h3>
+                <span id="todoMetaSummary" class="todo-meta-summary">0 / 0 完成 · 0h</span>
+              </div>
+              <select id="statusFilter" class="select-sm">
+                <option value="all">全部状态</option>
+                <option value="todo">待办</option>
+                <option value="in_progress">进行中</option>
+                <option value="done">已完成</option>
+              </select>
+            </div>
+            <div class="progress-track">
+              <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+            </div>
+            <div id="todoList" class="todo-list"></div>
           </div>
         </div>
       </section>

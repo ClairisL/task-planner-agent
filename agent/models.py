@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 TaskPriority = Literal["high", "medium", "low"]
 TaskStatus = Literal["todo", "in_progress", "done"]
+TaskCategory = Literal["fixed", "deadline", "life"]
 
 
 class TaskItem(BaseModel):
@@ -18,9 +19,11 @@ class TaskItem(BaseModel):
     title: str = Field(..., description="Concise task title")
     description: str = Field(default="", description="Actionable execution details")
     phase: str = Field(default="执行阶段", description="Stage or category name")
+    category: TaskCategory = Field(default="deadline", description="Schedule category: fixed/deadline/life")
     priority: TaskPriority = Field(default="medium", description="Task priority")
     estimated_hours: float = Field(default=1.0, ge=0.0, description="Estimated effort in hours")
     due_date: str = Field(default="", description="Target date or deadline (YYYY-MM-DD)")
+    time_slot: str = Field(default="", description="Scheduled time range, e.g. 09:00-11:00")
     dependencies: list[str] = Field(default_factory=list, description="IDs of prerequisite tasks")
     status: TaskStatus = Field(default="todo", description="Current execution status")
 

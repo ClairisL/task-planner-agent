@@ -51,3 +51,4 @@ def extract_text_from_bytes(filename: str, raw_bytes: bytes) -> str:
     if len(text) > MAX_TEXT_CHARS:
         text = text[:MAX_TEXT_CHARS] + f"\n\n...[内容过长，已自动截取前 {MAX_TEXT_CHARS} 字]"
     return text
+
