@@ -41,6 +41,7 @@ const els = {
   progressFill: document.getElementById("progressFill"),
   todoList: document.getElementById("todoList"),
   modeBadge: document.getElementById("modeBadge"),
+  modeBadgeText: document.getElementById("modeBadgeText"),
   settingsModal: document.getElementById("settingsModal"),
   openSettingsBtn: document.getElementById("openSettingsBtn"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
@@ -205,7 +206,7 @@ function renderMarkdown(raw) {
 
 function updateModeBadge() {
   const isLive = !state.settings.demoMode && (Boolean(state.settings.apiKey.trim()) || state.hasEnvKey);
-  els.modeBadge.textContent = isLive ? `DeepSeek · ${state.settings.model}` : "免 Key 演示模式";
+  els.modeBadgeText.textContent = isLive ? `DeepSeek · ${state.settings.model}` : "免 Key 演示模式";
   els.modeBadge.className = `mode-badge ${isLive ? "live" : "demo"}`;
 }
 
@@ -493,8 +494,8 @@ function renderBoard(plan) {
         ${task.description ? `<div class="todo-item-desc">${escapeHtml(task.description)}</div>` : ""}
         <div class="todo-item-tags">
           <span class="badge ${task.priority}">${priorityLabel[task.priority] || task.priority}</span>
-          <span class="meta-pill">⏱ ${task.estimated_hours}h</span>
-          ${task.due_date ? `<span class="meta-pill">📅 ${escapeHtml(task.due_date)}</span>` : ""}
+          <span class="meta-pill">${task.estimated_hours}h</span>
+          ${task.due_date ? `<span class="meta-pill">${escapeHtml(task.due_date)}</span>` : ""}
           ${deps ? `<span class="meta-pill">${escapeHtml(deps)}</span>` : ""}
         </div>
       </div>
@@ -550,14 +551,18 @@ async function handleFileSelected(file) {
       charCount: data.char_count,
       content: data.content,
     };
-    els.attachmentLabel.textContent = `📎 已导入：${data.filename}（${data.char_count} 字）`;
+    els.attachmentLabel.textContent = `已导入：${data.filename}（${data.char_count} 字）`;
     els.attachmentBar.classList.remove("hidden");
   } catch (err) {
     alert(`导入失败：${err.message}`);
     clearAttachment();
   } finally {
     els.uploadBtn.disabled = false;
-    els.uploadBtn.textContent = "📎 导入文件";
+    els.uploadBtn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+      </svg>
+      <span>导入文件</span>`;
   }
 }
 

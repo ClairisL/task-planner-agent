@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TaskPilot · AI 任务规划智能体</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -11,26 +14,53 @@
     <!-- Top Header -->
     <header class="topbar">
       <div class="topbar-left">
-        <button id="toggleSidebarBtn" class="icon-pill-btn" title="展开/收起历史记录">☰</button>
+        <button id="toggleSidebarBtn" class="icon-pill-btn" aria-label="展开或收起历史记录" title="展开/收起历史记录">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+
         <div class="brand">
-          <div class="brand-logo">TP</div>
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 11l3 3L22 4"></path>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+            </svg>
+          </div>
           <span class="brand-title">TaskPilot</span>
-          <span class="brand-divider">·</span>
+          <span class="brand-divider" aria-hidden="true">/</span>
           <span id="currentSessionTitle" class="session-title-top">新任务规划</span>
         </div>
       </div>
 
       <div class="topbar-right">
-        <div id="modeBadge" class="mode-badge demo">免 Key 演示模式</div>
-        <button id="openSettingsBtn" class="btn-outline">⚙️ API 设置</button>
+        <div id="modeBadge" class="mode-badge demo">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="modeBadgeText">免 Key 演示模式</span>
+        </div>
+        <button id="openSettingsBtn" class="btn-outline" aria-label="打开 API 设置">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>API 设置</span>
+        </button>
       </div>
     </header>
 
     <!-- Main Body -->
     <div id="workspaceLayout" class="workspace-layout">
       <!-- Collapsible Sidebar -->
-      <aside id="sidebar" class="sidebar">
-        <button id="newSessionBtn" class="btn-primary full-width">+ 新建规划会话</button>
+      <aside id="sidebar" class="sidebar" aria-label="历史会话">
+        <button id="newSessionBtn" class="btn-primary full-width">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>新建规划会话</span>
+        </button>
         <div class="sidebar-label">历史规划记录</div>
         <div id="sessionList" class="session-list"></div>
       </aside>
@@ -41,14 +71,14 @@
 
         <div class="composer-wrap">
           <div class="quick-prompts" id="quickPrompts">
-            <button class="chip" data-prompt="帮我制定一个「5天内完成AI智能体课程作业并准备答辩PPT」的详细任务计划">🎓 课程作业与答辩规划</button>
-            <button class="chip" data-prompt="我下周要考数据库期末考试，帮我安排一个7天复习冲刺计划">📚 7天期末复习计划</button>
-            <button class="chip" data-prompt="我想用两周时间从零学会 FastAPI 并做出一个个人项目，请帮我拆解任务">🚀 两周技术学习路线</button>
+            <button type="button" class="chip" data-prompt="帮我制定一个「5天内完成AI智能体课程作业并准备答辩PPT」的详细任务计划">课程作业与答辩规划</button>
+            <button type="button" class="chip" data-prompt="我下周要考数据库期末考试，帮我安排一个7天复习冲刺计划">7天期末复习计划</button>
+            <button type="button" class="chip" data-prompt="我想用两周时间从零学会 FastAPI 并做出一个个人项目，请帮我拆解任务">两周技术学习路线</button>
           </div>
 
           <div id="attachmentBar" class="attachment-bar hidden">
             <span id="attachmentLabel" class="attachment-label"></span>
-            <button id="removeAttachmentBtn" type="button" class="attachment-remove" title="移除附件">&times;</button>
+            <button id="removeAttachmentBtn" type="button" class="attachment-remove" aria-label="移除附件" title="移除附件">&times;</button>
           </div>
 
           <form id="chatForm" class="chat-input-bar">
@@ -58,47 +88,87 @@
               class="hidden"
               accept=".txt,.md,.csv,.json,.log,.pdf,.docx"
             />
-            <button id="uploadBtn" type="button" class="btn-outline upload-btn" title="导入 TXT / MD / PDF / DOCX 文件">📎 导入文件</button>
+            <button id="uploadBtn" type="button" class="btn-outline upload-btn" title="导入 TXT / MD / PDF / DOCX 文件" aria-label="导入文件">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+              </svg>
+              <span>导入文件</span>
+            </button>
             <textarea
               id="chatInput"
               rows="2"
-              placeholder="输入你的目标或调整指令，也可导入文件让智能体拆解（Enter 发送，Shift+Enter 换行）..."
+              placeholder="输入你的目标或调整指令，也可导入文档让智能体拆解（Enter 发送）..."
             ></textarea>
-            <button id="sendBtn" type="submit" class="btn-primary send-btn">发送</button>
+            <button id="sendBtn" type="submit" class="btn-primary send-btn" aria-label="发送消息">
+              <span>发送</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
           </form>
         </div>
       </main>
 
       <!-- Right: Schedule + To-Do Dual Board -->
-      <section class="board-panel">
+      <section class="board-panel" aria-label="日程与待办看板">
         <div class="board-header">
           <div class="board-title-group">
             <h2>日程与待办</h2>
             <p id="planSummaryText" class="board-subtitle">暂无规划，请在左侧输入目标</p>
           </div>
           <div class="board-actions">
-            <div class="view-switch" id="viewSwitch">
-              <button type="button" class="view-btn active" data-view="both">双栏</button>
-              <button type="button" class="view-btn" data-view="schedule">日程</button>
-              <button type="button" class="view-btn" data-view="todo">待办</button>
+            <div class="view-switch" id="viewSwitch" role="tablist" aria-label="看板视图切换">
+              <button type="button" class="view-btn active" data-view="both" role="tab" aria-selected="true">双栏</button>
+              <button type="button" class="view-btn" data-view="schedule" role="tab" aria-selected="false">日程</button>
+              <button type="button" class="view-btn" data-view="todo" role="tab" aria-selected="false">待办</button>
             </div>
-            <button id="exportIcsBtn" class="btn-outline-sm" disabled title="导出到手机/电脑日历">📅 日历</button>
-            <button id="exportBtn" class="btn-outline-sm" disabled title="导出 Markdown 清单">📄 MD</button>
+            <button id="exportIcsBtn" class="btn-outline-sm" disabled title="导出到手机/电脑日历" aria-label="导出日历文件">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <span>日历</span>
+            </button>
+            <button id="exportBtn" class="btn-outline-sm" disabled title="导出 Markdown 清单" aria-label="导出 Markdown">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+              <span>MD</span>
+            </button>
           </div>
         </div>
 
         <div id="boardScrollArea" class="board-scroll-area">
           <div id="emptyBoard" class="empty-board">
-            <div class="empty-icon">🗓️</div>
-            <p>智能体生成规划后，这里会同步呈现<strong>日程时间表</strong>与<strong>待办清单</strong>，并支持一键导入手机/电脑日历。</p>
+            <div class="empty-icon" aria-hidden="true">
+              <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+                <path d="M8 14h.01"></path>
+                <path d="M12 14h.01"></path>
+                <path d="M16 14h.01"></path>
+                <path d="M8 18h.01"></path>
+                <path d="M12 18h.01"></path>
+              </svg>
+            </div>
+            <h3>等待生成任务规划</h3>
+            <p>在左侧输入你的目标或导入文档，智能体将自动生成<strong>本周日程表</strong>与<strong>待办清单</strong>，并支持一键导入日历提醒。</p>
           </div>
 
-          <!-- Part 1: Weekly Schedule Card (inspired by user's design) -->
+          <!-- Part 1: Weekly Schedule Card -->
           <div id="scheduleCard" class="schedule-card hidden">
             <div class="schedule-banner">
               <div>
                 <div class="schedule-title">本周计划</div>
-                <div class="schedule-sub">固定事项不会被自动挪动。</div>
+                <div class="schedule-sub">固定事项不会被自动挪动，点击日程条可快速标记完成。</div>
               </div>
               <div class="schedule-legend">
                 <span class="legend-pill fixed">固定</span>
@@ -117,7 +187,7 @@
                 <h3>待办清单</h3>
                 <span id="todoMetaSummary" class="todo-meta-summary">0 / 0 完成 · 0h</span>
               </div>
-              <select id="statusFilter" class="select-sm">
+              <select id="statusFilter" class="select-sm" aria-label="按状态筛选待办">
                 <option value="all">全部状态</option>
                 <option value="todo">待办</option>
                 <option value="in_progress">进行中</option>
@@ -135,20 +205,20 @@
   </div>
 
   <!-- Settings Modal -->
-  <div id="settingsModal" class="modal hidden">
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>DeepSeek API 设置</h3>
-        <button id="closeSettingsBtn" class="icon-btn">&times;</button>
+        <h3 id="settingsModalTitle">模型与 API 设置</h3>
+        <button id="closeSettingsBtn" class="icon-btn" aria-label="关闭设置弹窗">&times;</button>
       </div>
       <div class="modal-body">
         <label class="toggle-row">
           <input type="checkbox" id="demoModeToggle" />
-          <span>启用免 Key 演示模式（无需联网或 API Key，用于离线测试/演示）</span>
+          <span>启用免 Key 演示模式（无需联网或 API Key，用于离线测试与演示）</span>
         </label>
 
         <div class="form-group">
-          <label for="apiKeyInput">DeepSeek API Key</label>
+          <label for="apiKeyInput">API Key（DeepSeek 或兼容 OpenAI 接口）</label>
           <input type="password" id="apiKeyInput" placeholder="sk-...（仅保存在当前浏览器本地）" />
           <small id="envKeyHint" class="hint"></small>
         </div>
