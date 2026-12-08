@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agent.models import SessionState, TaskItem, TaskPlan
+
+
+def _now_shanghai() -> datetime:
+    """Return current datetime in Asia/Shanghai (UTC+8) regardless of server TZ."""
+    try:
+        return datetime.now(ZoneInfo("Asia/Shanghai"))
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=8)))
 
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
@@ -321,9 +330,9 @@ class ToolExecutor:
         return handler(args)
 
     def _get_current_datetime(self, _: dict[str, Any]) -> dict[str, Any]:
-        now = datetime.now()
+        now = _now_shanghai()
         upcoming = []
-        for offset in range(7):
+        for offset in range(14):
             d = now + timedelta(days=offset)
             upcoming.append(
                 {
@@ -334,11 +343,28 @@ class ToolExecutor:
             )
         return {
             "ok": True,
+            "timezone": "Asia/Shanghai",
             "now": now.strftime("%Y-%m-%d %H:%M:%S"),
             "date": now.strftime("%Y-%m-%d"),
             "weekday": WEEKDAYS_ZH[now.weekday()],
-            "upcoming_7_days": upcoming,
+            "upcoming_7_days": upcoming[:7],
+            "upcoming_14_days": upcoming,
         }
+
+    def _sanitize_future_dates(self, tasks: list[TaskItem]) -> None:
+        """If the LLM hallucinated past dates (e.g. 2022/2023), remap them relative to today."""
+        today = _now_shanghai().date()
+        today_str = today.strftime("%Y-%m-%d")
+        past_dates = sorted({t.due_date for t in tasks if t.due_date and t.due_date < today_str})
+        if not past_dates:
+            return
+        remap = {
+            old_date: (today + timedelta(days=min(idx, 13))).strftime("%Y-%m-%d")
+            for idx, old_date in enumerate(past_dates)
+        }
+        for t in tasks:
+            if t.due_date in remap:
+                t.due_date = remap[t.due_date]
 
     def _create_plan(self, args: dict[str, Any]) -> dict[str, Any]:
         goal = str(args.get("goal") or "未命名目标").strip()
@@ -352,7 +378,8 @@ class ToolExecutor:
             for idx, item in enumerate(raw_tasks, start=1)
             if isinstance(item, dict)
         ]
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self._sanitize_future_dates(tasks)
+        now_str = _now_shanghai().strftime("%Y-%m-%d %H:%M")
         self.session.plan = TaskPlan(
             goal=goal,
             summary=summary,
@@ -397,7 +424,8 @@ class ToolExecutor:
             added.append(task.id)
             next_num += 1
 
-        self.session.plan.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self._sanitize_future_dates(self.session.plan.tasks)
+        self.session.plan.updated_at = _now_shanghai().strftime("%Y-%m-%d %H:%M")
         return {"ok": True, "added_ids": added, "total_tasks": len(self.session.plan.tasks)}
 
     def _update_task(self, args: dict[str, Any]) -> dict[str, Any]:

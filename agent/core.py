@@ -7,11 +7,13 @@ import os
 import re
 from typing import Any
 
+from datetime import timedelta
+
 from openai import OpenAI
 
 from agent.memory import SessionMemory
 from agent.models import ChatMessage, SessionState, TraceStep
-from agent.tools import TOOL_SCHEMAS, ToolExecutor
+from agent.tools import TOOL_SCHEMAS, WEEKDAYS_ZH, ToolExecutor, _now_shanghai
 
 
 SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（Task Planning Agent）」。
@@ -44,7 +46,21 @@ class TaskPlanningAgent:
         self.memory = memory
 
     def _build_context_messages(self, session: SessionState, user_message: str) -> list[dict[str, Any]]:
-        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+        now = _now_shanghai()
+        calendar_lines = [
+            f"- {(now + timedelta(days=i)).strftime('%Y-%m-%d')}（{WEEKDAYS_ZH[(now + timedelta(days=i)).weekday()]}）"
+            + (" [今天]" if i == 0 else "")
+            for i in range(14)
+        ]
+        date_context = (
+            f"当前真实时间（Asia/Shanghai）：{now.strftime('%Y-%m-%d %H:%M')} {WEEKDAYS_ZH[now.weekday()]}\n"
+            f"未来14天日期对照（排程时请严格使用此表中的 YYYY-MM-DD 日期，严禁编造过去年份如2022/2023）：\n"
+            + "\n".join(calendar_lines)
+        )
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": date_context},
+        ]
 
         if session.plan is not None:
             plan_snapshot = session.plan.model_dump_json(indent=2)

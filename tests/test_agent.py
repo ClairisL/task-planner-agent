@@ -77,6 +77,25 @@ def test_tool_executor_lifecycle() -> None:
         conflict_wl = executor.execute("calculate_workload", {})
         assert len(conflict_wl["schedule_conflicts"]) == 1
 
+        # Verify hallucinated past dates (2022/2023) are auto-remapped to >= today
+        from agent.tools import _now_shanghai
+
+        today_str = _now_shanghai().strftime("%Y-%m-%d")
+        executor.execute(
+            "create_plan",
+            {
+                "goal": "日期纠偏测试",
+                "summary": "测试过去日期自动映射",
+                "tasks": [
+                    {"id": "T1", "title": "任务1", "priority": "high", "estimated_hours": 1.0, "due_date": "2022-12-01"},
+                    {"id": "T2", "title": "任务2", "priority": "high", "estimated_hours": 1.0, "due_date": "2023-04-15"},
+                ],
+            },
+        )
+        assert session.plan is not None
+        assert session.plan.tasks[0].due_date == today_str
+        assert session.plan.tasks[1].due_date > today_str
+
         exp_res = executor.execute("export_plan_markdown", {"filename": "test_plan"})
         assert exp_res["ok"] is True
         assert Path(exp_res["path"]).exists()
