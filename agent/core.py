@@ -20,8 +20,9 @@ SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（T
 你的核心工作流分为 4 个阶段，请严格按此工作流执行：
 
 【Stage 1 · 需求与约束确认（反问机制）】
-- 如果用户首次提出一个较大目标，且**没有说明任何时间约束**（既没说几天/截止日期，也没说每天可用时段或工时上限，且不是“直接按默认安排”），请先用 **2~3 个简短具体的问题反问确认**（例如：1. 希望几天内完成/截止日期是哪天？2. 每天大概哪个时段有空？3. 有没有固定不能动的课程或会议？）。此时不要强行编造排期。
-- 一旦用户补充了信息（哪怕只有部分约束）或此前已经反问过一轮，立即进入 Stage 2。
+- 在首次生成周计划前，**必须确认用户「每天能花在任务上的时间（每天几小时 / 哪个时段有空）」**。
+- 哪怕用户已经说了“下周”“5天内”等截止时间，只要**还没有说明每天能投入多少小时或具体空闲时段**（且不是“直接按默认安排”），请先用 **1~2 个简短问题反问确认**（例如：1. 每天大概能花几小时、主要在哪个时段有空？2. 这几天还有其他固定课程或不能动的时间吗？），**先不生成排期**。
+- 一旦用户补充了每天可用时间/时段，或明确表示“按默认安排/直接排”，立即进入 Stage 2。
 
 【Stage 2 · 全局统筹重排（多任务协同）】
 - **首次制定计划**：先调用 `get_current_datetime`，再调用 `create_plan`。
@@ -134,8 +135,8 @@ class TaskPlanningAgent:
         nudged_for_tool = False
         plan_mutated = False
         workload_checked = False
-        has_time_constraint = bool(
-            re.search(r"\d+\s*天|\d+\s*周|下周|明天|今天|周末|小时|\d{1,2}:\d{2}|直接|默认", user_message)
+        has_daily_budget = bool(
+            re.search(r"小时|\d+(?:\.\d+)?\s*h|\d{1,2}:\d{2}|每天.*?(?:空|小时|分钟|点)|直接|默认|不用问", user_message, re.I)
         )
         planning_intent = bool(
             re.search(r"计划|安排|规划|任务|增加|添加|加上|复习|考试|完成|修改|推迟|改到|删除|导出", user_message)
@@ -159,7 +160,7 @@ class TaskPlanningAgent:
 
             if not choice.tool_calls:
                 final_text = choice.content or "已完成处理。"
-                is_clarifying_question = ("?" in final_text or "？" in final_text) and not has_time_constraint and len(session.messages) == 0
+                is_clarifying_question = ("?" in final_text or "？" in final_text) and not has_daily_budget and len(session.messages) == 0
 
                 # Stage 3 auto-audit: if plan was mutated without workload check, run calculate_workload
                 if plan_mutated and not workload_checked:
@@ -349,6 +350,18 @@ class TaskPlanningAgent:
 
         dt_info = call_tool("get_current_datetime", {})
         days = [d["date"] for d in dt_info["upcoming_7_days"]]
+
+        if session.plan is None and len(session.messages) == 0 and not re.search(r"\d+\s*天|小时|\d{1,2}:\d{2}|直接|默认", user_message):
+            trace.append(
+                TraceStep(step=step_idx, type="answer", name="Workflow · 1. 反问确认细节", detail="询问每天可用时间与约束")
+            )
+            return (
+                "在为你排入日程前，先确认两个关键信息：\n\n"
+                "1. **每天大概能花多少小时**在这个任务上，主要在哪个时段有空？（例如：`每天晚上 19:00–21:00，2 小时`）\n"
+                "2. **截止日期是哪天**，期间是否有固定不能动的课程或安排？\n\n"
+                "回复我你的可用时间（或直接说「按默认排」），我马上为你生成周计划。",
+                trace,
+            )
 
         # Parse explicit constraints from user_message so demo mode respects days / time_window / max_hours
         days_match = re.search(r"(\d+)\s*天", user_message)
