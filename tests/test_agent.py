@@ -96,6 +96,27 @@ def test_tool_executor_lifecycle() -> None:
         assert session.plan.tasks[0].due_date == today_str
         assert session.plan.tasks[1].due_date > today_str
 
+        # Verify duration mismatch check (6h task in 2h slot)
+        executor.execute(
+            "create_plan",
+            {
+                "goal": "时长校验测试",
+                "summary": "测试工时超过时段长度",
+                "tasks": [
+                    {
+                        "id": "T1",
+                        "title": "大任务",
+                        "priority": "high",
+                        "estimated_hours": 6.0,
+                        "due_date": today_str,
+                        "time_slot": "19:00–21:00",
+                    }
+                ],
+            },
+        )
+        mismatch_wl = executor.execute("calculate_workload", {})
+        assert len(mismatch_wl["duration_mismatches"]) == 1
+
         exp_res = executor.execute("export_plan_markdown", {"filename": "test_plan"})
         assert exp_res["ok"] is True
         assert Path(exp_res["path"]).exists()

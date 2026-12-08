@@ -135,6 +135,7 @@ class TaskPlanningAgent:
         nudged_for_tool = False
         plan_mutated = False
         workload_checked = False
+        audit_fix_attempts = 0
         has_daily_budget = bool(
             re.search(r"小时|\d+(?:\.\d+)?\s*h|\d{1,2}:\d{2}|每天.*?(?:空|小时|分钟|点)|直接|默认|不用问", user_message, re.I)
         )
@@ -170,12 +171,18 @@ class TaskPlanningAgent:
                         TraceStep(step=step_idx, type="tool_result", name="Workflow · 3. 工时与冲突校验", detail=audit)
                     )
                     step_idx += 1
-                    if audit.get("schedule_conflicts"):
+                    has_issues = bool(audit.get("schedule_conflicts") or audit.get("duration_mismatches"))
+                    if has_issues and audit_fix_attempts < 2:
+                        audit_fix_attempts += 1
                         messages.append({"role": "assistant", "content": final_text})
                         messages.append(
                             {
                                 "role": "user",
-                                "content": f"系统冲突检测发现以下同日时段重叠：{json.dumps(audit['schedule_conflicts'], ensure_ascii=False)}。请调用 update_task 或 create_plan 错开重叠时段后再回复。",
+                                "content": (
+                                    f"系统校验发现排程问题：时段重叠={json.dumps(audit.get('schedule_conflicts', []), ensure_ascii=False)}，"
+                                    f"工时超出时段长度={json.dumps(audit.get('duration_mismatches', []), ensure_ascii=False)}。"
+                                    "请调用 create_plan 或 update_task 修正：错开重叠时段，并把工时超过时段长度的大任务拆分成多天多个子任务（确保每条任务的 estimated_hours <= 其 time_slot 时长）。"
+                                ),
                             }
                         )
                         plan_mutated = False
