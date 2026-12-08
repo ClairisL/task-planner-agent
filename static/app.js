@@ -46,6 +46,9 @@ const els = {
   emptyHeading: document.getElementById("emptyHeading"),
   mobilePlanReadyBar: document.getElementById("mobilePlanReadyBar"),
   viewPlanMobileBtn: document.getElementById("viewPlanMobileBtn"),
+  sendErrorBar: document.getElementById("sendErrorBar"),
+  sendErrorText: document.getElementById("sendErrorText"),
+  retrySendBtn: document.getElementById("retrySendBtn"),
   attachmentBar: document.getElementById("attachmentBar"),
   attachmentLabel: document.getElementById("attachmentLabel"),
   removeAttachmentBtn: document.getElementById("removeAttachmentBtn"),
@@ -82,6 +85,7 @@ const els = {
   settingsModal: document.getElementById("settingsModal"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
   saveSettingsBtn: document.getElementById("saveSettingsBtn"),
+  clearKeyBtn: document.getElementById("clearKeyBtn"),
   demoModeToggle: document.getElementById("demoModeToggle"),
   apiKeyInput: document.getElementById("apiKeyInput"),
   baseUrlInput: document.getElementById("baseUrlInput"),
@@ -492,13 +496,14 @@ function renderBoard(plan) {
   els.todoList.innerHTML = "";
 
   visible.forEach((task) => {
+    const cbId = `todo-cb-${task.id}`;
     const row = document.createElement("div");
     row.className = `todo-row ${task.status === "done" ? "done" : ""}`;
     row.innerHTML = `
-      <input type="checkbox" class="todo-checkbox" ${task.status === "done" ? "checked" : ""} />
+      <input type="checkbox" id="${escapeHtml(cbId)}" class="todo-checkbox" ${task.status === "done" ? "checked" : ""} />
       <div class="todo-row-body">
         <div class="todo-row-top">
-          <span class="todo-row-title">${escapeHtml(task.title)}</span>
+          <label for="${escapeHtml(cbId)}" class="todo-row-title todo-row-label">${escapeHtml(task.title)}</label>
           <span class="todo-row-meta">${escapeHtml(task.due_date || "")} · ${task.estimated_hours}h</span>
         </div>
         ${task.description ? `<div class="todo-row-desc">${escapeHtml(task.description)}</div>` : ""}
@@ -562,25 +567,14 @@ async function sendMessage(text) {
     userText = `请根据我导入的文件《${attachment.filename}》的内容，帮我拆解并制定详细的任务规划。`;
   }
 
-  const displayContent = attachment ? `${userText}\n\n[附件: ${attachment.filename}]` : userText;
   const fullPrompt = attachment
     ? `${userText}\n\n以下是导入文件《${attachment.filename}》的提取内容：\n---\n${attachment.content}\n---`
     : userText;
 
-  clearAttachment();
+  els.sendErrorBar.classList.add("hidden");
   els.sendBtn.disabled = true;
-  els.chatInput.value = "";
-
-  if (state.currentSession) {
-    state.currentSession.messages.push({ role: "user", content: displayContent, trace: [] });
-    renderMessages(state.currentSession.messages);
-  }
-
-  const loadingBubble = document.createElement("div");
-  loadingBubble.className = "msg assistant";
-  loadingBubble.textContent = "正在整理日程与任务...";
-  els.chatMessages.appendChild(loadingBubble);
-  els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+  const prevSendText = els.sendBtn.textContent;
+  els.sendBtn.textContent = "生成中...";
 
   try {
     const res = await apiFetch("/api/chat", {
@@ -589,7 +583,7 @@ async function sendMessage(text) {
       body: JSON.stringify({
         session_id: state.currentSessionId,
         message: fullPrompt,
-        api_key: state.settings.apiKey || null,
+        api_key: state.settings.demoMode ? null : (state.settings.apiKey || null),
         base_url: state.settings.baseUrl || null,
         model: state.settings.model || null,
         demo_mode: state.settings.demoMode,
@@ -598,36 +592,59 @@ async function sendMessage(text) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "请求失败");
 
+    // Clear draft and attachment ONLY after request succeeds
+    clearAttachment();
+    els.chatInput.value = "";
     state.currentSession = data.session;
     state.currentSessionId = data.session.session_id;
     renderAll();
     await refreshSessionListOnly();
   } catch (err) {
-    loadingBubble.textContent = `调用出错：${err.message}`;
+    els.sendErrorText.textContent = `发送失败（${err.message}），内容已保留`;
+    els.sendErrorBar.classList.remove("hidden");
   } finally {
     els.sendBtn.disabled = false;
+    els.sendBtn.textContent = prevSendText;
   }
 }
 
+let lastFocusBeforeOverlay = null;
+
 function openHistoryDrawer() {
+  lastFocusBeforeOverlay = document.activeElement;
   els.drawerBackdrop.classList.remove("hidden");
   els.historyDrawer.classList.remove("hidden");
+  els.newSessionBtn.focus();
 }
 
 function closeHistoryDrawer() {
   els.drawerBackdrop.classList.add("hidden");
   els.historyDrawer.classList.add("hidden");
+  if (lastFocusBeforeOverlay && typeof lastFocusBeforeOverlay.focus === "function") {
+    lastFocusBeforeOverlay.focus();
+    lastFocusBeforeOverlay = null;
+  }
 }
 
 function openSettingsModal() {
+  lastFocusBeforeOverlay = document.activeElement;
   els.demoModeToggle.checked = state.settings.demoMode;
   els.apiKeyInput.value = state.settings.apiKey;
   els.baseUrlInput.value = state.settings.baseUrl;
   els.modelInput.value = state.settings.model;
   els.envKeyHint.textContent = state.hasEnvKey
     ? "检测到后端 .env 已配置默认密钥（此处留空将使用默认配置）。"
-    : "未检测到 .env 配置，请在此填写或开启免 Key 演示模式。";
+    : "未检测到 .env 配置，可在此填写或开启免 Key 演示模式。";
   els.settingsModal.classList.remove("hidden");
+  els.demoModeToggle.focus();
+}
+
+function closeSettingsModal() {
+  els.settingsModal.classList.add("hidden");
+  if (lastFocusBeforeOverlay && typeof lastFocusBeforeOverlay.focus === "function") {
+    lastFocusBeforeOverlay.focus();
+    lastFocusBeforeOverlay = null;
+  }
 }
 
 function switchMobileTab(tab) {
@@ -647,18 +664,58 @@ els.newSessionBtn.addEventListener("click", async () => {
 });
 
 els.openSettingsBtn.addEventListener("click", openSettingsModal);
-els.closeSettingsBtn.addEventListener("click", () => els.settingsModal.classList.add("hidden"));
+els.closeSettingsBtn.addEventListener("click", closeSettingsModal);
+els.clearKeyBtn.addEventListener("click", () => {
+  els.apiKeyInput.value = "";
+  state.settings.apiKey = "";
+  localStorage.removeItem("tp_api_key");
+  updateModeBadge();
+});
 els.saveSettingsBtn.addEventListener("click", () => {
   state.settings.demoMode = els.demoModeToggle.checked;
   state.settings.apiKey = els.apiKeyInput.value.trim();
   state.settings.baseUrl = els.baseUrlInput.value.trim() || "https://api.deepseek.com";
   state.settings.model = els.modelInput.value.trim() || "deepseek-chat";
   localStorage.setItem("tp_demo_mode", String(state.settings.demoMode));
-  localStorage.setItem("tp_api_key", state.settings.apiKey);
+  if (state.settings.apiKey) {
+    localStorage.setItem("tp_api_key", state.settings.apiKey);
+  } else {
+    localStorage.removeItem("tp_api_key");
+  }
   localStorage.setItem("tp_base_url", state.settings.baseUrl);
   localStorage.setItem("tp_model", state.settings.model);
   updateModeBadge();
-  els.settingsModal.classList.add("hidden");
+  closeSettingsModal();
+});
+
+// Keyboard support: Escape closes modal/drawer; Tab trapped inside open settings modal
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!els.settingsModal.classList.contains("hidden")) {
+      e.preventDefault();
+      closeSettingsModal();
+    } else if (!els.historyDrawer.classList.contains("hidden")) {
+      e.preventDefault();
+      closeHistoryDrawer();
+    }
+    return;
+  }
+
+  if (e.key === "Tab" && !els.settingsModal.classList.contains("hidden")) {
+    const focusables = Array.from(
+      els.settingsModal.querySelectorAll("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")
+    ).filter((el) => !el.disabled && el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 });
 
 els.mobileMenuBtn.addEventListener("click", (e) => {
@@ -717,6 +774,8 @@ els.fileInput.addEventListener("change", (e) => {
   if (file) handleFileSelected(file);
 });
 els.removeAttachmentBtn.addEventListener("click", clearAttachment);
+
+els.retrySendBtn.addEventListener("click", () => sendMessage(els.chatInput.value));
 
 els.chatForm.addEventListener("submit", (e) => {
   e.preventDefault();

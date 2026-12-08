@@ -402,6 +402,33 @@ select {
   border-bottom-color: var(--cobalt);
 }
 
+.send-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #fef2f2;
+  border-left: 3px solid #b91c1c;
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.key-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.key-input-row input {
+  flex: 1;
+}
+
+.todo-row-label {
+  cursor: pointer;
+}
+
 .attachment-bar {
   display: flex;
   align-items: center;

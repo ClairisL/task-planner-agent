@@ -54,6 +54,11 @@
             <button id="viewPlanMobileBtn" type="button" class="btn-primary-sm">查看计划</button>
           </div>
 
+          <div id="sendErrorBar" class="send-error-bar hidden" role="alert">
+            <span id="sendErrorText">发送失败，内容已保留</span>
+            <button id="retrySendBtn" type="button" class="btn-secondary-sm">重试</button>
+          </div>
+
           <div id="attachmentBar" class="attachment-bar hidden">
             <span id="attachmentLabel" class="attachment-label"></span>
             <button id="removeAttachmentBtn" type="button" class="attachment-remove" aria-label="移除附件">&times;</button>
@@ -170,7 +175,11 @@
 
         <div class="form-group">
           <label for="apiKeyInput">API Key（DeepSeek 或兼容 OpenAI 接口）</label>
-          <input type="password" id="apiKeyInput" placeholder="sk-...（仅保存在当前浏览器本地）" />
+          <div class="key-input-row">
+            <input type="password" id="apiKeyInput" placeholder="sk-..." />
+            <button id="clearKeyBtn" type="button" class="btn-secondary-sm">清除 Key</button>
+          </div>
+          <small class="hint">Key 保存在当前浏览器本地；仅在关闭「演示模式」并发送消息时，随请求发给 TaskPilot 后端用于调用模型接口。</small>
           <small id="envKeyHint" class="hint"></small>
         </div>
 

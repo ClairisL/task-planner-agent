@@ -227,34 +227,59 @@ def render_plan_markdown(plan: TaskPlan) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _parse_time_slot(time_slot: str) -> tuple[str, str] | None:
+    """Parse 'HH:MM-HH:MM' or 'HH:MM–HH:MM' into ('HHMM00', 'HHMM00')."""
+    if not time_slot:
+        return None
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*[-–—~～到至]\s*(\d{1,2}):(\d{2})\s*$", time_slot)
+    if not m:
+        return None
+    sh, sm, eh, em = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+    if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+        return None
+    return f"{sh:02d}{sm:02d}00", f"{eh:02d}{em:02d}00"
+
+
 def render_plan_ics(plan: TaskPlan) -> str:
-    """Render a TaskPlan into an iCalendar (.ics) file for phone/PC calendar import."""
+    """Render scheduled tasks in a TaskPlan into an iCalendar (.ics) file with Asia/Shanghai TZ."""
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//TaskPilot//AI Task Planning Agent//ZH",
         "CALSCALE:GREGORIAN",
+        "X-WR-TIMEZONE:Asia/Shanghai",
         f"X-WR-CALNAME:{plan.goal}",
+        "BEGIN:VTIMEZONE",
+        "TZID:Asia/Shanghai",
+        "BEGIN:STANDARD",
+        "DTSTART:19700101T000000",
+        "TZOFFSETFROM:+0800",
+        "TZOFFSETTO:+0800",
+        "TZNAME:CST",
+        "END:STANDARD",
+        "END:VTIMEZONE",
     ]
     today_compact = datetime.now().strftime("%Y%m%d")
 
     for idx, t in enumerate(plan.tasks, start=1):
         date_str = (t.due_date or "").replace("-", "")
-        if len(date_str) != 8 or not date_str.isdigit():
-            date_str = today_compact
-        dt_start = f"{date_str}T090000"
-        duration_hours = max(1, int(round(t.estimated_hours or 1.0)))
-        end_hour = min(23, 9 + duration_hours)
-        dt_end = f"{date_str}T{end_hour:02d}0000"
+        parsed_slot = _parse_time_slot(t.time_slot)
+        # Skip tasks without an explicit scheduled date and time slot
+        if len(date_str) != 8 or not date_str.isdigit() or parsed_slot is None:
+            continue
+
+        start_hms, end_hms = parsed_slot
+        dt_start = f"{date_str}T{start_hms}"
+        dt_end = f"{date_str}T{end_hms}"
         desc = (t.description or "").replace("\n", "\\n")
 
         lines.extend(
             [
                 "BEGIN:VEVENT",
-                f"UID:taskpilot-{idx}-{date_str}@local",
+                f"UID:taskpilot-{idx}-{date_str}-{start_hms}@local",
                 f"DTSTAMP:{today_compact}T000000Z",
-                f"DTSTART:{dt_start}",
-                f"DTEND:{dt_end}",
+                f"DTSTART;TZID=Asia/Shanghai:{dt_start}",
+                f"DTEND;TZID=Asia/Shanghai:{dt_end}",
                 f"SUMMARY:[{t.id}] {t.title}",
                 f"DESCRIPTION:阶段: {t.phase}\\n预估工时: {t.estimated_hours}h\\n{desc}",
                 "END:VEVENT",

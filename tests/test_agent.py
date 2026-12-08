@@ -179,6 +179,14 @@ def test_visitor_session_isolation_and_constraints() -> None:
         assert sum(t["estimated_hours"] for t in tasks_a) <= 3.01
         assert all(t["time_slot"] == "19:00–20:00" for t in tasks_a)
 
+        # ICS regression: exact 19:00-20:00 + Asia/Shanghai timezone
+        ics_res = client.get(f"/api/sessions/{sid_a}/export.ics", headers=headers_a)
+        assert ics_res.status_code == 200
+        assert "TZID=Asia/Shanghai" in ics_res.text
+        assert "T190000" in ics_res.text
+        assert "T200000" in ics_res.text
+        assert "T090000" not in ics_res.text
+
         # P0: verify visitor B cannot see or access visitor A's session
         list_b = client.get("/api/sessions", headers=headers_b).json()["sessions"]
         assert all(s["session_id"] != sid_a for s in list_b)
