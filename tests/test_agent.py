@@ -247,6 +247,41 @@ def test_file_upload_endpoint() -> None:
     assert "Python程序设计" in xls_res.json()["content"]
     assert "08:00–09:35" in xls_res.json()["content"]
 
+    # Test multi-week schedule filtering (Week 14-15: excludes 1-9周, includes 10-17周 in both, 14周 only in Week 14)
+    multi_csv = (
+        "课程名,上课周次,上课星期,开始节次,结束节次,教室名称\n"
+        "已结课通识,1-9周,星期一,1,2,一教101\n"
+        "数据库原理,10-17周,星期二,5,6,四十八教205\n"
+        "双周实验课,\"14周,16周\",星期四,3,4,实验楼301\n"
+    ).encode("utf-8")
+    up = client.post("/api/upload", files={"file": ("multi.csv", multi_csv, "text/csv")}).json()
+    headers = {"X-Client-Id": "sched_week_test"}
+    sid = client.post("/api/sessions", headers=headers).json()["session"]["session_id"]
+    try:
+        # First turn without week number -> asks which week
+        r_ask = client.post(
+            "/api/chat",
+            headers=headers,
+            json={"session_id": sid, "message": f"导入课表\n{up['content']}", "demo_mode": True},
+        )
+        assert r_ask.status_code == 200
+        assert r_ask.json()["session"]["plan"] is None
+
+        # Second turn specifies 第14周 覆盖2周
+        r_ok = client.post(
+            "/api/chat",
+            headers=headers,
+            json={"session_id": sid, "message": "本周是第14周，覆盖2周", "demo_mode": True},
+        )
+        assert r_ok.status_code == 200
+        tasks = r_ok.json()["session"]["plan"]["tasks"]
+        titles = [t["title"] for t in tasks]
+        assert "已结课通识" not in titles
+        assert titles.count("数据库原理") == 2
+        assert titles.count("双周实验课") == 1
+    finally:
+        client.delete(f"/api/sessions/{sid}", headers=headers)
+
 
 def test_visitor_session_isolation_and_constraints() -> None:
     client = TestClient(app)

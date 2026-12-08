@@ -73,6 +73,33 @@ def _decode_text_bytes(raw_bytes: bytes) -> str:
     raise ValueError("无法识别文件编码，请转换为 UTF-8 后重试。")
 
 
+def parse_weeks_spec(weeks_str: str) -> set[int]:
+    """Parse Chinese university week specs like '1-9周', '2-8周,14-15周,17周', '1-17双周'."""
+    if not weeks_str:
+        return set()
+    active: set[int] = set()
+    tokens = re.split(r"[,，、;；]+", weeks_str)
+    for tok in tokens:
+        tok = tok.strip()
+        if not tok:
+            continue
+        odd_only = "单" in tok
+        even_only = "双" in tok
+        m_range = re.search(r"(\d+)\s*[-~～到至—–]\s*(\d+)", tok)
+        if m_range:
+            s_w, e_w = int(m_range.group(1)), int(m_range.group(2))
+            for w in range(min(s_w, e_w), max(s_w, e_w) + 1):
+                if odd_only and w % 2 == 0:
+                    continue
+                if even_only and w % 2 == 1:
+                    continue
+                active.add(w)
+        else:
+            for m_single in re.finditer(r"\d+", tok):
+                active.add(int(m_single.group(0)))
+    return active
+
+
 def _periods_to_slot(start_p: int | None, end_p: int | None) -> tuple[str, float]:
     if start_p is None or end_p is None:
         return "08:00–09:35", 1.5

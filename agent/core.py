@@ -7,10 +7,11 @@ import os
 import re
 from typing import Any
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from openai import OpenAI
 
+from agent.file_parser import parse_weeks_spec
 from agent.memory import SessionMemory
 from agent.models import ChatMessage, SessionState, TraceStep
 from agent.tools import TOOL_SCHEMAS, WEEKDAYS_ZH, ToolExecutor, _now_shanghai
@@ -22,7 +23,10 @@ SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（T
 【Stage 1 · 需求与约束确认（反问机制）】
 - 在首次生成周计划前，**必须确认用户「每天能花在任务上的时间（每天几小时 / 哪个时段有空）」**。
 - 哪怕用户已经说了“下周”“5天内”等截止时间，只要**还没有说明每天能投入多少小时或具体空闲时段**（且不是“直接按默认安排”），请先用 **1~2 个简短问题反问确认**（例如：1. 每天大概能花几小时、主要在哪个时段有空？2. 这几天还有其他固定课程或不能动的时间吗？），**先不生成排期**。
-- **导入教务课表时**：如果上下文包含 `【已识别为高校教务课表】`，请**优先排入本周（即当前所在周的周一至周日，含今天及本周剩余日期）**，不要跳过本周只从下周开始！将本周对应的课程全部设为 `category="fixed"`、`priority="high"` 写入 `create_plan`（按「星期一~星期日」对应到本周实际日期，保留原有时段），作为后续排程不可挪动的固定占坑。
+- **导入教务课表时**：
+  - 如果上下文包含 `【已识别为高校教务课表】`：
+    1. **先确认周次与规划范围**：如果用户还没说明“当前是第几周”，请先用简短问题确认（例如：`请问本周是学期第几周？本次计划需要覆盖几周（如只排本周，还是本周+下周）？`），以免把已经结课或本周不上的课放进日程。
+    2. **严格按周次过滤、并覆盖整个规划时间段**：拿到周次（如第 14 周）和规划范围（如 2 周即第 14–15 周）后，**逐周检查每门课的 `周次` 字段**——某周不上的课（如 `1-9周`）**绝不能放进该周日程**；只在规划时间段内的每一周，把该周实际要上的课设为 `category="fixed"` 写入 `create_plan`（使用对应周的真实日期）。
 - 一旦用户补充了信息，或明确表示“按默认安排/直接排”，立即进入 Stage 2。
 
 【Stage 2 · 全局统筹重排（多任务协同）】
@@ -364,48 +368,95 @@ class TaskPlanningAgent:
                     trace,
                 )
 
-        if "【已识别为高校教务课表" in user_message:
+        if "【已识别为高校教务课表" in user_message or (
+            session.messages
+            and any("【已识别为高校教务课表" in m.content for m in session.messages)
+            and re.search(r"第\s*\d+\s*周", user_message)
+        ):
+            # Gather schedule text from current message or prior turn if user just answered the week number
+            schedule_text = user_message
+            if "【已识别为高校教务课表" not in schedule_text:
+                for m in reversed(session.messages):
+                    if m.role == "user" and "【已识别为高校教务课表" in m.content:
+                        schedule_text = m.content
+                        break
+
+            week_m = re.search(r"第\s*(\d+)\s*周", user_message)
+            if not week_m and "默认" not in user_message and "全部" not in user_message:
+                trace.append(
+                    TraceStep(step=step_idx, type="answer", name="Workflow · 1. 确认学期周次", detail="询问当前第几周与覆盖周数")
+                )
+                return (
+                    "已识别到你的教务课表！为了**过滤掉本周不上的课程**，并按你的规划范围排入固定日程，请先确认：\n\n"
+                    "1. **本周是学期第几周**？（例如：`第14周`）\n"
+                    "2. **本次计划需要覆盖几周**？（例如：`覆盖2周` 或 `只排本周`）\n\n"
+                    "回复后我只会把对应周次实际要上的课放入日程，没课的不会放上去。",
+                    trace,
+                )
+
+            start_week = int(week_m.group(1)) if week_m else 1
+            span_m = re.search(r"(?:覆盖|共|接下来|连续|排)\s*(\d+)\s*周", user_message)
+            if span_m:
+                num_weeks = max(1, min(4, int(span_m.group(1))))
+            elif "两周" in user_message or "下周" in user_message:
+                num_weeks = 2
+            else:
+                num_weeks = 1
+
             dt_info = call_tool("get_current_datetime", {})
-            weekday_to_date = {d["weekday"]: d["date"] for d in dt_info["this_week_mon_to_sun"]}
+            this_monday = datetime.strptime(dt_info["this_week_mon_to_sun"][0]["date"], "%Y-%m-%d")
+            weekday_offset = {"星期一": 0, "星期二": 1, "星期三": 2, "星期四": 3, "星期五": 4, "星期六": 5, "星期日": 6}
+
             course_tasks: list[dict[str, Any]] = []
-            for line in user_message.splitlines():
-                m = re.match(
-                    r"^-\s*(星期[一二三四五六日])\s+(\d{2}:\d{2}–\d{2}:\d{2})（([\d.]+)h）｜(.+?)(?:\s+第.*)?$",
-                    line.strip(),
-                )
-                if not m:
-                    continue
-                wd, slot, hrs, cname = m.group(1), m.group(2), float(m.group(3)), m.group(4).strip()
-                due = weekday_to_date.get(wd, dt_info["date"])
-                course_tasks.append(
-                    {
-                        "id": f"C{len(course_tasks) + 1}",
-                        "title": cname,
-                        "description": f"教务课表固定课程（{wd} {slot}）",
-                        "phase": "固定课表",
-                        "category": "fixed",
-                        "priority": "high",
-                        "estimated_hours": hrs,
-                        "due_date": due,
-                        "time_slot": slot,
-                        "dependencies": [],
-                        "status": "todo",
-                    }
-                )
+            for w_offset in range(num_weeks):
+                target_week = start_week + w_offset
+                for line in schedule_text.splitlines():
+                    m = re.match(
+                        r"^-\s*(星期[一二三四五六日])\s+(\d{2}:\d{2}–\d{2}:\d{2})（([\d.]+)h）｜(.+)$",
+                        line.strip(),
+                    )
+                    if not m:
+                        continue
+                    wd, slot, hrs, rest = m.group(1), m.group(2), float(m.group(3)), m.group(4).strip()
+                    weeks_match = re.search(r"周次:(\S+)", rest)
+                    if week_m and weeks_match:
+                        active_weeks = parse_weeks_spec(weeks_match.group(1))
+                        if active_weeks and target_week not in active_weeks:
+                            continue
+
+                    cname = re.split(r"\s+(?:第\d|周次:|教室:)", rest)[0].strip()
+                    due_dt = (this_monday + timedelta(days=w_offset * 7 + weekday_offset[wd])).strftime("%Y-%m-%d")
+                    course_tasks.append(
+                        {
+                            "id": f"C{len(course_tasks) + 1}",
+                            "title": cname,
+                            "description": f"第{target_week}周固定课程（{wd} {slot}）",
+                            "phase": f"第{target_week}周课表",
+                            "category": "fixed",
+                            "priority": "high",
+                            "estimated_hours": hrs,
+                            "due_date": due_dt,
+                            "time_slot": slot,
+                            "dependencies": [],
+                            "status": "todo",
+                        }
+                    )
+
             if course_tasks:
+                week_range_label = f"第{start_week}周" if num_weeks == 1 else f"第{start_week}–{start_week + num_weeks - 1}周"
                 call_tool(
                     "create_plan",
                     {
-                        "goal": "本周课表与学习计划",
-                        "summary": f"已导入 {len(course_tasks)} 门固定课程（category=fixed），后续任务将自动避开这些时段。",
-                        "tasks": course_tasks[:20],
+                        "goal": f"{week_range_label}课表与学习计划",
+                        "summary": f"已按 {week_range_label} 过滤并导入 {len(course_tasks)} 节实际要上的固定课程（没课的已排除）。",
+                        "tasks": course_tasks[:40],
                     },
                 )
                 wl = call_tool("calculate_workload", {})
                 return (
-                    f"### 已导入教务课表（共 {wl['total_tasks']} 节固定课程）\n\n"
-                    f"- 所有课程已按星期与节次锁定为 **固定事项**（后续排程不会挪动它们）。\n"
-                    f"- 现在你可以直接告诉我这周要完成的作业或复习任务（例如：`这周要交一份2小时实验报告，帮我插空安排`），我会自动排进课表空隙里！",
+                    f"### 已导入 {week_range_label} 实际课程（共 {wl['total_tasks']} 节，已排除无课周次）\n\n"
+                    f"- 覆盖范围内的每周固定课程已锁定为 **固定事项**，不在该周次的课程未放入日程。\n"
+                    f"- 现在你可以直接告诉我这段时间要完成的作业或复习任务，我会自动排进课表空隙里！",
                     trace,
                 )
 
