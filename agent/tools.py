@@ -426,7 +426,13 @@ class ToolExecutor:
 
         self._sanitize_future_dates(self.session.plan.tasks)
         self.session.plan.updated_at = _now_shanghai().strftime("%Y-%m-%d %H:%M")
-        return {"ok": True, "added_ids": added, "total_tasks": len(self.session.plan.tasks)}
+        wl = self._calculate_workload({})
+        return {
+            "ok": True,
+            "added_ids": added,
+            "total_tasks": len(self.session.plan.tasks),
+            "schedule_conflicts": wl.get("schedule_conflicts", []),
+        }
 
     def _update_task(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.session.plan is None:
