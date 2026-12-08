@@ -441,9 +441,30 @@ class ToolExecutor:
         progress_pct = round((done_count / len(tasks)) * 100, 1) if tasks else 0.0
 
         by_date: dict[str, float] = {}
+        slots_by_date: dict[str, list[tuple[int, int, str, str]]] = {}
+        conflicts: list[dict[str, str]] = []
+
         for t in tasks:
             key = t.due_date or "未排期"
             by_date[key] = round(by_date.get(key, 0.0) + t.estimated_hours, 1)
+
+            parsed = _parse_time_slot(t.time_slot)
+            if t.due_date and parsed is not None and t.status != "done":
+                sh, sm = int(parsed[0][:2]), int(parsed[0][2:4])
+                eh, em = int(parsed[1][:2]), int(parsed[1][2:4])
+                start_min = sh * 60 + sm
+                end_min = eh * 60 + em
+                for prev_s, prev_e, prev_id, prev_title in slots_by_date.get(t.due_date, []):
+                    if start_min < prev_e and end_min > prev_s:
+                        conflicts.append(
+                            {
+                                "date": t.due_date,
+                                "task_a": f"{prev_id}({prev_title})",
+                                "task_b": f"{t.id}({t.title})",
+                                "reason": f"时段重叠（{t.time_slot}）",
+                            }
+                        )
+                slots_by_date.setdefault(t.due_date, []).append((start_min, end_min, t.id, t.title))
 
         high_priority_pending = [
             {"id": t.id, "title": t.title, "due_date": t.due_date}
@@ -461,6 +482,7 @@ class ToolExecutor:
             "total_hours": total_hours,
             "remaining_hours": remaining_hours,
             "hours_by_date": by_date,
+            "schedule_conflicts": conflicts,
             "high_priority_pending": high_priority_pending,
         }
 

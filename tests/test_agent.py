@@ -52,6 +52,30 @@ def test_tool_executor_lifecycle() -> None:
         assert wl_res["done"] == 1
         assert wl_res["total_hours"] == 5.5
         assert wl_res["remaining_hours"] == 4.0
+        assert wl_res["schedule_conflicts"] == []
+
+        # Verify overlapping time-slot conflict detection
+        executor.execute(
+            "add_tasks",
+            {
+                "tasks": [
+                    {
+                        "title": "冲突任务A",
+                        "due_date": "2026-12-10",
+                        "time_slot": "19:00–20:00",
+                        "estimated_hours": 1.0,
+                    },
+                    {
+                        "title": "冲突任务B",
+                        "due_date": "2026-12-10",
+                        "time_slot": "19:30–20:30",
+                        "estimated_hours": 1.0,
+                    },
+                ]
+            },
+        )
+        conflict_wl = executor.execute("calculate_workload", {})
+        assert len(conflict_wl["schedule_conflicts"]) == 1
 
         exp_res = executor.execute("export_plan_markdown", {"filename": "test_plan"})
         assert exp_res["ok"] is True

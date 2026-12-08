@@ -15,16 +15,25 @@ from agent.tools import TOOL_SCHEMAS, ToolExecutor
 
 
 SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（Task Planning Agent）」。
-你的核心职责是帮助用户把目标拆解为可执行、有排期、有优先级和依赖关系的行动计划，并在多轮对话中持续统筹、追加和动态调整计划。
+你的核心工作流分为 4 个阶段，请严格按此工作流执行：
 
-工作准则（务必严格遵守）：
-1. **必须调用工具同步看板**：只要用户的请求涉及制定计划、增加任务、修改时间或更新状态，**绝不能只输出纯文本回复**，必须调用 `create_plan`、`add_tasks` 或 `update_task` 把任务写入系统看板，右侧日程表和待办清单才会显示。
-2. **多任务统筹与增量追加**：
-   - 如果当前会话**还没有**任务规划：先调用 `get_current_datetime`，再调用 `create_plan` 创建完整规划。
-   - 如果当前会话**已经存在**任务规划，而用户又新增了另一个目标或任务（如先安排了作业，又增加期末复习）：**不要覆盖丢弃原有任务**，应先查看系统上下文中已占用的日期和时段，合理错开时间（例如白天已有任务则新任务排在晚间或空闲日），然后调用 **`add_tasks`** 将新任务追加到现有计划中，并在回复里说明新旧任务如何统筹协调。除非用户明确说“清空重来/重新规划”，才用 `create_plan`。
-3. **结构化拆解（WBS）**：每个子任务需包含阶段 `phase`、日程分类 `category`（`fixed` 固定事项/`deadline` 限期任务/`life` 生活安排）、优先级 `high/medium/low`、预估工时 `estimated_hours`、建议日期 `due_date` 与具体时段 `time_slot`（如 `19:00–21:00`）。
-4. **硬约束严格校验**：如果用户指定了天数上限、每日可用时段或总工时上限，必须严格遵守；调用 `calculate_workload` 核对后，如果时间不够排不下，必须在回复中明确算出“还需要多长时间”以及建议调整方案。
-5. **清晰回应**：最后用简洁、有条理的中文向用户汇报统筹后的规划结果和下一步建议行动。
+【Stage 1 · 需求与约束确认（反问机制）】
+- 如果用户首次提出一个较大目标，且**没有说明任何时间约束**（既没说几天/截止日期，也没说每天可用时段或工时上限，且不是“直接按默认安排”），请先用 **2~3 个简短具体的问题反问确认**（例如：1. 希望几天内完成/截止日期是哪天？2. 每天大概哪个时段有空？3. 有没有固定不能动的课程或会议？）。此时不要强行编造排期。
+- 一旦用户补充了信息（哪怕只有部分约束）或此前已经反问过一轮，立即进入 Stage 2。
+
+【Stage 2 · 全局统筹重排（多任务协同）】
+- **首次制定计划**：先调用 `get_current_datetime`，再调用 `create_plan`。
+- **已有计划时又新增任务/目标**：**不要把旧任务当成一动不动的死块！** 请综合旧任务与新目标，**重新统筹整份周计划**：
+  - `status="done"`（已完成）和 `category="fixed"`（固定事项）保持原日期和时段不动；
+  - 其余 `deadline`/`life` 任务可根据新目标的紧急程度和截止日期，灵活调整日期、时段与优先级，统一调用 **`create_plan`** 输出统筹后的完整计划（保留旧任务中未完成项并融入新任务），或在只需局部微调时用 `add_tasks` / `update_task`。
+- 每个子任务需包含 `phase`、`category`（`fixed`/`deadline`/`life`）、`priority`、`estimated_hours`、`due_date`、`time_slot`（如 `19:00–21:00`）和 `dependencies`。
+
+【Stage 3 · 冲突与工时校验】
+- 每次创建或重排计划后，必须调用 `calculate_workload` 检查总工时、每日负荷与 `schedule_conflicts`（同日时段重叠）。
+- 如果发现 `schedule_conflicts` 非空或超出用户硬约束，必须在最终回复前调整时段解决冲突。
+
+【Stage 4 · 统筹汇报与微调引导】
+- 用简洁清晰的中文说明：新旧任务是如何统筹协调的、每天重点安排、工时核对结果，并询问用户是否需要进一步调整。
 """
 
 
@@ -97,14 +106,26 @@ class TaskPlanningAgent:
     ) -> tuple[str, list[TraceStep]]:
         client = OpenAI(api_key=api_key, base_url=base_url)
         messages = self._build_context_messages(session, user_message)
-        trace: list[TraceStep] = []
-        step_idx = 1
+        trace: list[TraceStep] = [
+            TraceStep(
+                step=1,
+                type="thought",
+                name="Workflow · 1. 约束识别",
+                detail=f"识别当前会话状态（已有计划={'是' if session.plan else '否'}）与用户输入约束",
+            )
+        ]
+        step_idx = 2
         nudged_for_tool = False
+        plan_mutated = False
+        workload_checked = False
+        has_time_constraint = bool(
+            re.search(r"\d+\s*天|\d+\s*周|下周|明天|今天|周末|小时|\d{1,2}:\d{2}|直接|默认", user_message)
+        )
         planning_intent = bool(
             re.search(r"计划|安排|规划|任务|增加|添加|加上|复习|考试|完成|修改|推迟|改到|删除|导出", user_message)
         )
 
-        for _ in range(8):
+        for _ in range(10):
             response = client.chat.completions.create(
                 model=model,
                 messages=messages,
@@ -121,25 +142,46 @@ class TaskPlanningAgent:
                 step_idx += 1
 
             if not choice.tool_calls:
-                # If the model responded with plain text on a planning/edit turn without calling any tool,
-                # nudge it once to actually persist the tasks via add_tasks/create_plan/update_task.
-                if not nudged_for_tool and planning_intent and step_idx == 1:
+                final_text = choice.content or "已完成处理。"
+                is_clarifying_question = ("?" in final_text or "？" in final_text) and not has_time_constraint and len(session.messages) == 0
+
+                # Stage 3 auto-audit: if plan was mutated without workload check, run calculate_workload
+                if plan_mutated and not workload_checked:
+                    audit = executor.execute("calculate_workload", {})
+                    workload_checked = True
+                    trace.append(
+                        TraceStep(step=step_idx, type="tool_result", name="Workflow · 3. 工时与冲突校验", detail=audit)
+                    )
+                    step_idx += 1
+                    if audit.get("schedule_conflicts"):
+                        messages.append({"role": "assistant", "content": final_text})
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": f"系统冲突检测发现以下同日时段重叠：{json.dumps(audit['schedule_conflicts'], ensure_ascii=False)}。请调用 update_task 或 create_plan 错开重叠时段后再回复。",
+                            }
+                        )
+                        plan_mutated = False
+                        continue
+
+                # If model skipped tool calls on an explicit planning/edit turn (not a clarifying question), nudge once
+                if not nudged_for_tool and planning_intent and not plan_mutated and not is_clarifying_question:
                     nudged_for_tool = True
-                    messages.append({"role": "assistant", "content": choice.content or ""})
+                    messages.append({"role": "assistant", "content": final_text})
                     messages.append(
                         {
                             "role": "user",
                             "content": (
-                                "请立即调用工具（已有计划时追加新任务请用 add_tasks，全新规划用 create_plan，修改任务用 update_task）"
-                                "把上述任务写入系统看板，并注意与已有任务的时间错开；不要只输出纯文本。"
+                                "请立即调用工具把任务同步到右侧日程与待办看板（已有计划且需要统筹全局时请用 create_plan 合并重排，"
+                                "局部微调可用 update_task / add_tasks）；不要只输出纯文本。"
                             ),
                         }
                     )
                     continue
 
-                final_text = choice.content or "已完成处理。"
+                stage_label = "Workflow · 1. 反问确认细节" if is_clarifying_question else "Workflow · 4. 输出统筹方案"
                 trace.append(
-                    TraceStep(step=step_idx, type="answer", name="生成回复", detail="输出最终规划与建议")
+                    TraceStep(step=step_idx, type="answer", name=stage_label, detail="已生成回复")
                 )
                 return final_text, trace
 
@@ -165,6 +207,12 @@ class TaskPlanningAgent:
             for tc in choice.tool_calls:
                 fn_name = tc.function.name
                 fn_args = tc.function.arguments
+                if fn_name in ("create_plan", "add_tasks", "update_task"):
+                    plan_mutated = True
+                    workload_checked = False
+                if fn_name == "calculate_workload":
+                    workload_checked = True
+
                 try:
                     parsed_args = json.loads(fn_args) if fn_args else {}
                 except json.JSONDecodeError:
