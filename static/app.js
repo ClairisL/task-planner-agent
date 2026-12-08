@@ -13,6 +13,8 @@ const state = {
   currentSession: null,
   hasEnvKey: false,
   pendingAttachment: null,
+  drafts: {},
+  generatingSessions: new Set(),
   boardView: "schedule",
   mobileTab: "chat",
   settings: {
@@ -306,11 +308,43 @@ function renderSessionList(sessions) {
   });
 }
 
+function saveCurrentDraft() {
+  if (!state.currentSessionId) return;
+  state.drafts[state.currentSessionId] = {
+    text: els.chatInput.value,
+    attachment: state.pendingAttachment,
+  };
+}
+
+function restoreDraftForSession(sessionId) {
+  const saved = state.drafts[sessionId] || { text: "", attachment: null };
+  els.chatInput.value = saved.text || "";
+  state.pendingAttachment = saved.attachment || null;
+  if (state.pendingAttachment) {
+    els.attachmentLabel.textContent = `已导入：${state.pendingAttachment.filename}（${state.pendingAttachment.charCount} 字）`;
+    els.attachmentBar.classList.remove("hidden");
+  } else {
+    els.fileInput.value = "";
+    els.attachmentBar.classList.add("hidden");
+    els.attachmentLabel.textContent = "";
+  }
+  els.sendErrorBar.classList.add("hidden");
+  syncComposerBusyState();
+}
+
+function syncComposerBusyState() {
+  const isBusy = Boolean(state.currentSessionId && state.generatingSessions.has(state.currentSessionId));
+  els.sendBtn.disabled = isBusy;
+  els.sendBtn.textContent = isBusy ? "生成中..." : "生成计划";
+}
+
 async function createNewSession() {
+  saveCurrentDraft();
   const res = await apiFetch("/api/sessions", { method: "POST" });
   const data = await res.json();
   state.currentSession = data.session;
   state.currentSessionId = data.session.session_id;
+  restoreDraftForSession(state.currentSessionId);
   renderAll();
   await refreshSessionListOnly();
 }
@@ -322,11 +356,13 @@ async function refreshSessionListOnly() {
 }
 
 async function selectSession(sessionId) {
+  saveCurrentDraft();
   const res = await apiFetch(`/api/sessions/${sessionId}`);
   if (!res.ok) return;
   const data = await res.json();
   state.currentSession = data.session;
   state.currentSessionId = data.session.session_id;
+  restoreDraftForSession(state.currentSessionId);
   renderAll();
   await refreshSessionListOnly();
 }
@@ -510,6 +546,22 @@ function renderBoard(plan) {
   const visible = filter === "all" ? plan.tasks : plan.tasks.filter((t) => t.status === filter);
   els.todoList.innerHTML = "";
 
+  if (visible.length === 0) {
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "todo-empty-state";
+    const msg = filter === "done" ? "还没有已完成的任务" : "当前筛选下没有任务";
+    emptyEl.innerHTML = `
+      <span>${msg}</span>
+      <button type="button" class="btn-secondary-sm show-all-todos-btn">查看全部</button>
+    `;
+    emptyEl.querySelector(".show-all-todos-btn").addEventListener("click", () => {
+      els.statusFilter.value = "all";
+      renderBoard(state.currentSession?.plan);
+    });
+    els.todoList.appendChild(emptyEl);
+    return;
+  }
+
   visible.forEach((task) => {
     const cbId = `todo-cb-${task.id}`;
     const row = document.createElement("div");
@@ -575,6 +627,7 @@ async function handleFileSelected(file) {
 }
 
 async function sendMessage(text) {
+  const targetSessionId = state.currentSessionId;
   let userText = text.trim();
   const attachment = state.pendingAttachment;
   if (!userText && !attachment) return;
@@ -586,17 +639,19 @@ async function sendMessage(text) {
     ? `${userText}\n\n以下是导入文件《${attachment.filename}》的提取内容：\n---\n${attachment.content}\n---`
     : userText;
 
+  if (targetSessionId) {
+    state.drafts[targetSessionId] = { text: userText, attachment };
+    state.generatingSessions.add(targetSessionId);
+  }
   els.sendErrorBar.classList.add("hidden");
-  els.sendBtn.disabled = true;
-  const prevSendText = els.sendBtn.textContent;
-  els.sendBtn.textContent = "生成中...";
+  syncComposerBusyState();
 
   try {
     const res = await apiFetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        session_id: state.currentSessionId,
+        session_id: targetSessionId,
         message: fullPrompt,
         api_key: state.settings.demoMode ? null : (state.settings.apiKey || null),
         base_url: state.settings.baseUrl || null,
@@ -607,19 +662,29 @@ async function sendMessage(text) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "请求失败");
 
-    // Clear draft and attachment ONLY after request succeeds
-    clearAttachment();
-    els.chatInput.value = "";
-    state.currentSession = data.session;
-    state.currentSessionId = data.session.session_id;
-    renderAll();
+    const returnedId = data.session.session_id;
+    delete state.drafts[targetSessionId];
+    delete state.drafts[returnedId];
+
+    // Only update active view & clear composer if user is STILL on the originating session
+    if (state.currentSessionId === targetSessionId || state.currentSessionId === returnedId) {
+      clearAttachment();
+      els.chatInput.value = "";
+      state.currentSession = data.session;
+      state.currentSessionId = returnedId;
+      renderAll();
+    }
     await refreshSessionListOnly();
   } catch (err) {
-    els.sendErrorText.textContent = `发送失败（${err.message}），内容已保留`;
-    els.sendErrorBar.classList.remove("hidden");
+    if (state.currentSessionId === targetSessionId) {
+      els.sendErrorText.textContent = `发送失败（${err.message}），内容已保留`;
+      els.sendErrorBar.classList.remove("hidden");
+    }
   } finally {
-    els.sendBtn.disabled = false;
-    els.sendBtn.textContent = prevSendText;
+    if (targetSessionId) {
+      state.generatingSessions.delete(targetSessionId);
+    }
+    syncComposerBusyState();
   }
 }
 

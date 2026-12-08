@@ -725,6 +725,17 @@ select {
   font-size: 13.5px;
 }
 
+.todo-empty-state {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
 .todo-row {
   display: flex;
   align-items: flex-start;
