@@ -22,7 +22,7 @@ SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（T
 【Stage 1 · 需求与约束确认（反问机制）】
 - 在首次生成周计划前，**必须确认用户「每天能花在任务上的时间（每天几小时 / 哪个时段有空）」**。
 - 哪怕用户已经说了“下周”“5天内”等截止时间，只要**还没有说明每天能投入多少小时或具体空闲时段**（且不是“直接按默认安排”），请先用 **1~2 个简短问题反问确认**（例如：1. 每天大概能花几小时、主要在哪个时段有空？2. 这几天还有其他固定课程或不能动的时间吗？），**先不生成排期**。
-- **导入教务课表时**：如果上下文包含 `【已识别为高校教务课表】`，请将本周对应的课程全部设为 `category="fixed"`、`priority="high"` 写入 `create_plan`（按「星期一~星期日」对应到本周实际日期，保留原有时段），作为后续排程不可挪动的固定占坑。
+- **导入教务课表时**：如果上下文包含 `【已识别为高校教务课表】`，请**优先排入本周（即当前所在周的周一至周日，含今天及本周剩余日期）**，不要跳过本周只从下周开始！将本周对应的课程全部设为 `category="fixed"`、`priority="high"` 写入 `create_plan`（按「星期一~星期日」对应到本周实际日期，保留原有时段），作为后续排程不可挪动的固定占坑。
 - 一旦用户补充了信息，或明确表示“按默认安排/直接排”，立即进入 Stage 2。
 
 【Stage 2 · 全局统筹重排（多任务协同）】
@@ -49,15 +49,22 @@ class TaskPlanningAgent:
 
     def _build_context_messages(self, session: SessionState, user_message: str) -> list[dict[str, Any]]:
         now = _now_shanghai()
-        calendar_lines = [
-            f"- {(now + timedelta(days=i)).strftime('%Y-%m-%d')}（{WEEKDAYS_ZH[(now + timedelta(days=i)).weekday()]}）"
-            + (" [今天]" if i == 0 else "")
-            for i in range(14)
+        monday = now - timedelta(days=now.weekday())
+        this_week_lines = [
+            f"- {(monday + timedelta(days=i)).strftime('%Y-%m-%d')}（{WEEKDAYS_ZH[i]}）"
+            + (" [今天]" if (monday + timedelta(days=i)).date() == now.date() else "")
+            for i in range(7)
+        ]
+        next_week_lines = [
+            f"- {(monday + timedelta(days=7 + i)).strftime('%Y-%m-%d')}（{WEEKDAYS_ZH[i]}）"
+            for i in range(7)
         ]
         date_context = (
             f"当前真实时间（Asia/Shanghai）：{now.strftime('%Y-%m-%d %H:%M')} {WEEKDAYS_ZH[now.weekday()]}\n"
-            f"未来14天日期对照（排程时请严格使用此表中的 YYYY-MM-DD 日期，严禁编造过去年份如2022/2023）：\n"
-            + "\n".join(calendar_lines)
+            f"本周（周一至周日）日期对照（排本周课表或本周计划请严格使用本周日期）：\n"
+            + "\n".join(this_week_lines)
+            + "\n下周（周一至周日）日期对照：\n"
+            + "\n".join(next_week_lines)
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -359,7 +366,7 @@ class TaskPlanningAgent:
 
         if "【已识别为高校教务课表" in user_message:
             dt_info = call_tool("get_current_datetime", {})
-            weekday_to_date = {d["weekday"]: d["date"] for d in dt_info["upcoming_7_days"]}
+            weekday_to_date = {d["weekday"]: d["date"] for d in dt_info["this_week_mon_to_sun"]}
             course_tasks: list[dict[str, Any]] = []
             for line in user_message.splitlines():
                 m = re.match(

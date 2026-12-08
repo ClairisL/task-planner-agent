@@ -96,7 +96,15 @@
         <div class="plan-header">
           <div class="plan-title-block">
             <h2 id="planHeading" class="plan-heading">本周计划</h2>
-            <span id="planDateRange" class="plan-date-range"></span>
+            <div class="week-nav-bar">
+              <span id="planDateRange" class="plan-date-range"></span>
+              <div class="week-nav-btns">
+                <button id="prevWeekBtn" type="button" class="week-nav-btn" aria-label="上一周" title="上一周">&lsaquo;</button>
+                <button id="todayWeekBtn" type="button" class="week-nav-btn" title="回到本周">本周</button>
+                <button id="nextWeekBtn" type="button" class="week-nav-btn" aria-label="下一周" title="下一周">&rsaquo;</button>
+                <button id="allWeekDaysBtn" type="button" class="week-nav-btn" title="显示本周全部日程">全部</button>
+              </div>
+            </div>
           </div>
 
           <div class="plan-controls">

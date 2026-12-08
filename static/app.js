@@ -17,6 +17,9 @@ const state = {
   generatingSessions: new Set(),
   boardView: "schedule",
   mobileTab: "chat",
+  weekOffset: 0,
+  selectedDate: null,
+  showAllWeekDays: false,
   settings: {
     apiKey: localStorage.getItem("tp_api_key") || "",
     baseUrl: localStorage.getItem("tp_base_url") || "https://api.deepseek.com",
@@ -63,6 +66,10 @@ const els = {
 
   planHeading: document.getElementById("planHeading"),
   planDateRange: document.getElementById("planDateRange"),
+  prevWeekBtn: document.getElementById("prevWeekBtn"),
+  todayWeekBtn: document.getElementById("todayWeekBtn"),
+  nextWeekBtn: document.getElementById("nextWeekBtn"),
+  allWeekDaysBtn: document.getElementById("allWeekDaysBtn"),
   viewSwitch: document.getElementById("viewSwitch"),
   exportMenuBtn: document.getElementById("exportMenuBtn"),
   exportDropdown: document.getElementById("exportDropdown"),
@@ -234,19 +241,26 @@ function toIsoDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function renderWeekStrip() {
+function getWeekMonday(offsetWeeks = 0) {
   const today = new Date();
-  const todayIso = toIsoDate(today);
-  const dayOfWeek = today.getDay(); // 0=Sun..6=Sat
+  const dayOfWeek = today.getDay();
   const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
   const monday = new Date(today);
-  monday.setDate(today.getDate() + mondayOffset);
+  monday.setDate(today.getDate() + mondayOffset + offsetWeeks * 7);
+  monday.setHours(0, 0, 0, 0);
+  return monday;
+}
+
+function renderWeekStrip(taskDatesSet = new Set()) {
+  const todayIso = toIsoDate(new Date());
+  const monday = getWeekMonday(state.weekOffset);
 
   const names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
   const sunday = new Date(monday);
   sunday.setDate(monday.getDate() + 6);
 
   els.planDateRange.textContent = `${String(monday.getMonth() + 1).padStart(2, "0")}/${String(monday.getDate()).padStart(2, "0")} – ${String(sunday.getMonth() + 1).padStart(2, "0")}/${String(sunday.getDate()).padStart(2, "0")}`;
+  els.allWeekDaysBtn.classList.toggle("active", state.showAllWeekDays);
 
   els.weekStrip.innerHTML = "";
   for (let i = 0; i < 7; i++) {
@@ -254,12 +268,22 @@ function renderWeekStrip() {
     d.setDate(monday.getDate() + i);
     const iso = toIsoDate(d);
     const isToday = iso === todayIso;
-    const cell = document.createElement("div");
-    cell.className = `week-day-cell ${isToday ? "is-today" : ""}`;
+    const isSelected = !state.showAllWeekDays && state.selectedDate === iso;
+    const hasTasks = taskDatesSet.has(iso);
+
+    const cell = document.createElement("button");
+    cell.type = "button";
+    cell.className = `week-day-cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${hasTasks ? "has-tasks" : ""}`;
     cell.innerHTML = `
       <span class="week-day-name">${isToday ? "今天" : names[i]}</span>
       <span class="week-day-num">${String(d.getDate()).padStart(2, "0")}</span>
+      <span class="week-day-dot" aria-hidden="true"></span>
     `;
+    cell.addEventListener("click", () => {
+      state.showAllWeekDays = false;
+      state.selectedDate = iso;
+      renderBoard(state.currentSession?.plan);
+    });
     els.weekStrip.appendChild(cell);
   }
 }
@@ -475,6 +499,7 @@ function applyBoardVisibility() {
 function renderBoard(plan) {
   if (!plan || !Array.isArray(plan.tasks) || plan.tasks.length === 0) {
     els.planHeading.textContent = "本周计划";
+    renderWeekStrip(new Set());
     applyBoardVisibility();
     return;
   }
@@ -484,57 +509,113 @@ function renderBoard(plan) {
 
   const todayIso = toIsoDate(new Date());
   const grouped = new Map();
+  const taskDatesSet = new Set();
   plan.tasks.forEach((t) => {
     const k = t.due_date || "待排期";
+    if (k !== "待排期") taskDatesSet.add(k);
     if (!grouped.has(k)) grouped.set(k, []);
     grouped.get(k).push(t);
   });
 
-  const sortedDates = Array.from(grouped.keys()).sort((a, b) => {
-    if (a === "待排期") return 1;
-    if (b === "待排期") return -1;
-    return a.localeCompare(b);
+  // Auto-select a sensible day on initial plan load
+  const weekStart = getWeekMonday(state.weekOffset);
+  const weekDays = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(weekStart);
+    d.setDate(weekStart.getDate() + i);
+    return toIsoDate(d);
   });
+
+  if (!state.selectedDate || !weekDays.includes(state.selectedDate)) {
+    if (weekDays.includes(todayIso) && grouped.has(todayIso)) {
+      state.selectedDate = todayIso;
+    } else {
+      const firstInWeek = weekDays.find((d) => grouped.has(d));
+      if (firstInWeek) {
+        state.selectedDate = firstInWeek;
+      } else {
+        // If current week has no tasks at all, jump to the week of the earliest scheduled task
+        const firstScheduled = Array.from(taskDatesSet).sort()[0];
+        if (firstScheduled && state.weekOffset === 0) {
+          const targetDate = new Date(`${firstScheduled}T00:00:00`);
+          const curMon = getWeekMonday(0);
+          const diffDays = Math.floor((targetDate - curMon) / 86400000);
+          state.weekOffset = Math.floor(diffDays / 7);
+          state.selectedDate = firstScheduled;
+        } else {
+          state.selectedDate = weekDays.includes(todayIso) ? todayIso : weekDays[0];
+        }
+      }
+    }
+  }
+
+  renderWeekStrip(taskDatesSet);
+
+  const visibleWeekDays = Array.from({ length: 7 }, (_, i) => {
+    const mon = getWeekMonday(state.weekOffset);
+    const d = new Date(mon);
+    d.setDate(mon.getDate() + i);
+    return toIsoDate(d);
+  });
+
+  const datesToRender = state.showAllWeekDays
+    ? visibleWeekDays.filter((d) => grouped.has(d))
+    : [state.selectedDate];
 
   const catLabels = { fixed: "固定", deadline: "限期", life: "生活" };
   els.scheduleBody.innerHTML = "";
 
-  sortedDates.forEach((dateKey) => {
-    const { weekday, mmdd } = formatDayHeading(dateKey);
-    const isToday = dateKey === todayIso;
-    const groupEl = document.createElement("div");
-    groupEl.className = "schedule-day-group";
-    groupEl.innerHTML = `
-      <div class="schedule-day-header">
-        <span class="schedule-day-title">${escapeHtml(weekday)}</span>
-        <span class="schedule-day-date">${escapeHtml(mmdd)}</span>
-        ${isToday ? '<span class="today-tag">今天</span>' : ""}
-      </div>
+  const nonEmptyDates = datesToRender.filter((d) => grouped.has(d));
+  if (nonEmptyDates.length === 0) {
+    const { weekday, mmdd } = formatDayHeading(state.selectedDate || "");
+    const emptyDay = document.createElement("div");
+    emptyDay.className = "todo-empty-state";
+    emptyDay.innerHTML = `
+      <span>${state.showAllWeekDays ? "本周暂无日程安排" : `${weekday}（${mmdd}）暂无日程安排`}</span>
+      <button type="button" class="btn-secondary-sm show-week-all-btn">查看本周全部</button>
     `;
-
-    let cursorHour = 8;
-    grouped.get(dateKey).forEach((task) => {
-      let slotText = task.time_slot;
-      if (!slotText) {
-        const auto = assignFallbackSlot(cursorHour, task.estimated_hours);
-        slotText = auto.label;
-        cursorHour = auto.nextCursor;
-      }
-
-      const row = document.createElement("div");
-      row.className = `schedule-row ${task.status === "done" ? "done" : ""}`;
-      row.title = "点击切换完成状态";
-      row.innerHTML = `
-        <span class="schedule-time">${escapeHtml(slotText)}</span>
-        <span class="schedule-task-name">${escapeHtml(task.title)}</span>
-        <span class="schedule-cat-label">${catLabels[task.category] || "限期"}</span>
-      `;
-      row.addEventListener("click", () => updateTaskStatus(task.id, task.status === "done" ? "todo" : "done"));
-      groupEl.appendChild(row);
+    emptyDay.querySelector(".show-week-all-btn").addEventListener("click", () => {
+      state.showAllWeekDays = true;
+      renderBoard(state.currentSession?.plan);
     });
+    els.scheduleBody.appendChild(emptyDay);
+  } else {
+    nonEmptyDates.forEach((dateKey) => {
+      const { weekday, mmdd } = formatDayHeading(dateKey);
+      const isToday = dateKey === todayIso;
+      const groupEl = document.createElement("div");
+      groupEl.className = "schedule-day-group";
+      groupEl.innerHTML = `
+        <div class="schedule-day-header">
+          <span class="schedule-day-title">${escapeHtml(weekday)}</span>
+          <span class="schedule-day-date">${escapeHtml(mmdd)}</span>
+          ${isToday ? '<span class="today-tag">今天</span>' : ""}
+        </div>
+      `;
 
-    els.scheduleBody.appendChild(groupEl);
-  });
+      let cursorHour = 8;
+      grouped.get(dateKey).forEach((task) => {
+        let slotText = task.time_slot;
+        if (!slotText) {
+          const auto = assignFallbackSlot(cursorHour, task.estimated_hours);
+          slotText = auto.label;
+          cursorHour = auto.nextCursor;
+        }
+
+        const row = document.createElement("div");
+        row.className = `schedule-row ${task.status === "done" ? "done" : ""}`;
+        row.title = "点击切换完成状态";
+        row.innerHTML = `
+          <span class="schedule-time">${escapeHtml(slotText)}</span>
+          <span class="schedule-task-name">${escapeHtml(task.title)}</span>
+          <span class="schedule-cat-label">${catLabels[task.category] || "限期"}</span>
+        `;
+        row.addEventListener("click", () => updateTaskStatus(task.id, task.status === "done" ? "todo" : "done"));
+        groupEl.appendChild(row);
+      });
+
+      els.scheduleBody.appendChild(groupEl);
+    });
+  }
 
   // Render To-Do Checklist
   const total = plan.tasks.length;
@@ -815,6 +896,27 @@ els.mobileTabs.forEach((btn) => {
   btn.addEventListener("click", () => switchMobileTab(btn.dataset.mobileTab));
 });
 els.viewPlanMobileBtn.addEventListener("click", () => switchMobileTab("plan"));
+
+els.prevWeekBtn.addEventListener("click", () => {
+  state.weekOffset -= 1;
+  state.selectedDate = null;
+  renderBoard(state.currentSession?.plan);
+});
+els.nextWeekBtn.addEventListener("click", () => {
+  state.weekOffset += 1;
+  state.selectedDate = null;
+  renderBoard(state.currentSession?.plan);
+});
+els.todayWeekBtn.addEventListener("click", () => {
+  state.weekOffset = 0;
+  state.showAllWeekDays = false;
+  state.selectedDate = toIsoDate(new Date());
+  renderBoard(state.currentSession?.plan);
+});
+els.allWeekDaysBtn.addEventListener("click", () => {
+  state.showAllWeekDays = !state.showAllWeekDays;
+  renderBoard(state.currentSession?.plan);
+});
 
 els.viewSwitch.addEventListener("click", (e) => {
   const btn = e.target.closest(".seg-btn");

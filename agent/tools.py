@@ -331,6 +331,15 @@ class ToolExecutor:
 
     def _get_current_datetime(self, _: dict[str, Any]) -> dict[str, Any]:
         now = _now_shanghai()
+        monday = now - timedelta(days=now.weekday())
+        this_week = [
+            {
+                "date": (monday + timedelta(days=i)).strftime("%Y-%m-%d"),
+                "weekday": WEEKDAYS_ZH[i],
+                "is_today": (monday + timedelta(days=i)).date() == now.date(),
+            }
+            for i in range(7)
+        ]
         upcoming = []
         for offset in range(14):
             d = now + timedelta(days=offset)
@@ -347,6 +356,7 @@ class ToolExecutor:
             "now": now.strftime("%Y-%m-%d %H:%M:%S"),
             "date": now.strftime("%Y-%m-%d"),
             "weekday": WEEKDAYS_ZH[now.weekday()],
+            "this_week_mon_to_sun": this_week,
             "upcoming_7_days": upcoming[:7],
             "upcoming_14_days": upcoming,
         }
