@@ -15,14 +15,16 @@ from agent.tools import TOOL_SCHEMAS, ToolExecutor
 
 
 SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（Task Planning Agent）」。
-你的核心职责是帮助用户把模糊的目标拆解为可执行、有排期、有优先级和依赖关系的行动计划，并在多轮对话中持续追踪和动态调整计划。
+你的核心职责是帮助用户把目标拆解为可执行、有排期、有优先级和依赖关系的行动计划，并在多轮对话中持续统筹、追加和动态调整计划。
 
-工作准则：
-1. **先感知时间**：制定新计划或安排日期前，先调用 `get_current_datetime` 获取当前真实日期和未来7天对照表。
-2. **结构化拆解（WBS）**：制定计划时调用 `create_plan`，将目标拆解为 5~10 个粒度适中、可直接执行的子任务（包含阶段 `phase`、日程分类 `category`：`fixed` 固定事项/`deadline` 限期任务/`life` 生活安排、优先级 `high/medium/low`、预估工时 `estimated_hours`、建议日期 `due_date` 与具体时段 `time_slot` 如 `09:00–11:00`，以及依赖 `dependencies`）。
-3. **硬约束严格校验**：如果用户指定了**天数上限、每日可用时段（如 19:00–20:00）或总工时上限（如最多 3 小时）**，必须严格遵守，绝不能超出可用时段或强行塞入无关任务；调用 `calculate_workload` 核对后，如果发现时间不够排不下，必须在回复中明确算出“还需要多长时间”以及建议删减哪些低优先级事项。
-4. **动态追踪**：当用户说“完成了某项”“推迟某个任务”“补充一个步骤”或“导出计划”时，精准调用 `update_task`、`add_tasks` 或 `export_plan_markdown`。
-5. **清晰回应**：最后用简洁、有条理的中文向用户汇报规划结果、重点注意事项和下一步建议行动。
+工作准则（务必严格遵守）：
+1. **必须调用工具同步看板**：只要用户的请求涉及制定计划、增加任务、修改时间或更新状态，**绝不能只输出纯文本回复**，必须调用 `create_plan`、`add_tasks` 或 `update_task` 把任务写入系统看板，右侧日程表和待办清单才会显示。
+2. **多任务统筹与增量追加**：
+   - 如果当前会话**还没有**任务规划：先调用 `get_current_datetime`，再调用 `create_plan` 创建完整规划。
+   - 如果当前会话**已经存在**任务规划，而用户又新增了另一个目标或任务（如先安排了作业，又增加期末复习）：**不要覆盖丢弃原有任务**，应先查看系统上下文中已占用的日期和时段，合理错开时间（例如白天已有任务则新任务排在晚间或空闲日），然后调用 **`add_tasks`** 将新任务追加到现有计划中，并在回复里说明新旧任务如何统筹协调。除非用户明确说“清空重来/重新规划”，才用 `create_plan`。
+3. **结构化拆解（WBS）**：每个子任务需包含阶段 `phase`、日程分类 `category`（`fixed` 固定事项/`deadline` 限期任务/`life` 生活安排）、优先级 `high/medium/low`、预估工时 `estimated_hours`、建议日期 `due_date` 与具体时段 `time_slot`（如 `19:00–21:00`）。
+4. **硬约束严格校验**：如果用户指定了天数上限、每日可用时段或总工时上限，必须严格遵守；调用 `calculate_workload` 核对后，如果时间不够排不下，必须在回复中明确算出“还需要多长时间”以及建议调整方案。
+5. **清晰回应**：最后用简洁、有条理的中文向用户汇报统筹后的规划结果和下一步建议行动。
 """
 
 
@@ -97,6 +99,10 @@ class TaskPlanningAgent:
         messages = self._build_context_messages(session, user_message)
         trace: list[TraceStep] = []
         step_idx = 1
+        nudged_for_tool = False
+        planning_intent = bool(
+            re.search(r"计划|安排|规划|任务|增加|添加|加上|复习|考试|完成|修改|推迟|改到|删除|导出", user_message)
+        )
 
         for _ in range(8):
             response = client.chat.completions.create(
@@ -115,6 +121,22 @@ class TaskPlanningAgent:
                 step_idx += 1
 
             if not choice.tool_calls:
+                # If the model responded with plain text on a planning/edit turn without calling any tool,
+                # nudge it once to actually persist the tasks via add_tasks/create_plan/update_task.
+                if not nudged_for_tool and planning_intent and step_idx == 1:
+                    nudged_for_tool = True
+                    messages.append({"role": "assistant", "content": choice.content or ""})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "请立即调用工具（已有计划时追加新任务请用 add_tasks，全新规划用 create_plan，修改任务用 update_task）"
+                                "把上述任务写入系统看板，并注意与已有任务的时间错开；不要只输出纯文本。"
+                            ),
+                        }
+                    )
+                    continue
+
                 final_text = choice.content or "已完成处理。"
                 trace.append(
                     TraceStep(step=step_idx, type="answer", name="生成回复", detail="输出最终规划与建议")
@@ -220,6 +242,35 @@ class TaskPlanningAgent:
                     f"当前整体进度：**{wl['progress_percent']}%**（已完成 {wl['done']}/{wl['total_tasks']} 项，剩余预估工时 {wl['remaining_hours']} 小时）。",
                     trace,
                 )
+
+        if session.plan is not None and re.search(r"增加|加上|添加|另外|再安排|还有", user_message):
+            dt_info = call_tool("get_current_datetime", {})
+            days = [d["date"] for d in dt_info["upcoming_7_days"]]
+            extra_title = re.sub(r"\s+", " ", user_message).strip()[:30]
+            call_tool(
+                "add_tasks",
+                {
+                    "tasks": [
+                        {
+                            "title": f"统筹安排：{extra_title}",
+                            "description": "演示样例自动错开已有日程追加的新任务。",
+                            "phase": "新增统筹",
+                            "category": "deadline",
+                            "priority": "medium",
+                            "estimated_hours": 1.5,
+                            "due_date": days[min(1, len(days) - 1)],
+                            "time_slot": "20:00–21:30",
+                        }
+                    ]
+                },
+            )
+            wl = call_tool("calculate_workload", {})
+            return (
+                f"### 演示样例：已追加新任务并与原计划统筹\n\n"
+                f"- 已将「**{extra_title}**」错开原有时段追加到日程与待办看板中。\n"
+                f"- 当前计划共 **{wl['total_tasks']} 项**，总工时 **{wl['total_hours']} 小时**。",
+                trace,
+            )
 
         # Default: generate a realistic plan using get_current_datetime + create_plan + calculate_workload
         trace.append(

@@ -193,5 +193,19 @@ def test_visitor_session_isolation_and_constraints() -> None:
 
         get_b = client.get(f"/api/sessions/{sid_a}", headers=headers_b)
         assert get_b.status_code == 404
+
+        # Multi-task incremental merge in same session
+        res_a2 = client.post(
+            "/api/chat",
+            headers=headers_a,
+            json={
+                "session_id": sid_a,
+                "message": "另外再安排一个数据库复习任务",
+                "demo_mode": True,
+            },
+        )
+        assert res_a2.status_code == 200
+        merged_tasks = res_a2.json()["session"]["plan"]["tasks"]
+        assert len(merged_tasks) == len(tasks_a) + 1
     finally:
         client.delete(f"/api/sessions/{sid_a}", headers=headers_a)

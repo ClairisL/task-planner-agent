@@ -206,9 +206,21 @@ function renderMarkdown(raw) {
   return `<div class="md-body">${html.join("")}</div>`;
 }
 
+function detectProviderName(baseUrl) {
+  const url = (baseUrl || "").toLowerCase();
+  if (url.includes("bigmodel.cn")) return "智谱";
+  if (url.includes("deepseek.com")) return "DeepSeek";
+  if (url.includes("siliconflow")) return "硅基流动";
+  if (url.includes("dashscope.aliyuncs.com")) return "通义千问";
+  if (url.includes("generativelanguage.googleapis.com")) return "Gemini";
+  if (url.includes("moonshot.cn")) return "Kimi";
+  return "AI";
+}
+
 function updateModeBadge() {
   const isLive = !state.settings.demoMode && (Boolean(state.settings.apiKey.trim()) || state.hasEnvKey);
-  const label = isLive ? `DeepSeek · ${state.settings.model}` : "演示模式";
+  const provider = detectProviderName(state.settings.baseUrl);
+  const label = isLive ? `${provider} · ${state.settings.model}` : "演示模式";
   els.modeBadge.textContent = label;
   els.mobileModeStatus.textContent = `当前：${label}`;
 }
