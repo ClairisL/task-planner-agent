@@ -218,6 +218,35 @@ def test_file_upload_endpoint() -> None:
     )
     assert bad_res.status_code == 400
 
+    # Test university course schedule CSV & HTML-table .xls upload
+    csv_schedule = (
+        "课程号,课程名,课序号,开课单位,学分,上课周次,上课星期,开始节次,结束节次,上课教师,教室名称\n"
+        "2141010003,外国文学史,01,人文学院,4,1-17周,星期一,5,8,黄兰花,四十八教205\n"
+        "1131020813,信息系统与商业创新,01,经济与管理学院,2,10-17周,星期四,1,4,黄锐,四十八教807\n"
+    ).encode("utf-8")
+    csv_res = client.post(
+        "/api/upload",
+        files={"file": ("schedule.csv", csv_schedule, "text/csv")},
+    )
+    assert csv_res.status_code == 200
+    assert "已识别为高校教务课表" in csv_res.json()["content"]
+    assert "外国文学史" in csv_res.json()["content"]
+    assert "13:30–16:55" in csv_res.json()["content"]
+
+    html_xls = (
+        "<html><body><table>"
+        "<tr><th>课程名</th><th>上课周次</th><th>上课星期</th><th>开始节次</th><th>结束节次</th><th>教室名称</th></tr>"
+        "<tr><td>Python程序设计</td><td>1-17周</td><td>星期三</td><td>1</td><td>2</td><td>22#B108</td></tr>"
+        "</table></body></html>"
+    ).encode("utf-8")
+    xls_res = client.post(
+        "/api/upload",
+        files={"file": ("schedule.xls", html_xls, "application/vnd.ms-excel")},
+    )
+    assert xls_res.status_code == 200
+    assert "Python程序设计" in xls_res.json()["content"]
+    assert "08:00–09:35" in xls_res.json()["content"]
+
 
 def test_visitor_session_isolation_and_constraints() -> None:
     client = TestClient(app)

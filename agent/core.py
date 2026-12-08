@@ -22,7 +22,7 @@ SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（T
 【Stage 1 · 需求与约束确认（反问机制）】
 - 在首次生成周计划前，**必须确认用户「每天能花在任务上的时间（每天几小时 / 哪个时段有空）」**。
 - 哪怕用户已经说了“下周”“5天内”等截止时间，只要**还没有说明每天能投入多少小时或具体空闲时段**（且不是“直接按默认安排”），请先用 **1~2 个简短问题反问确认**（例如：1. 每天大概能花几小时、主要在哪个时段有空？2. 这几天还有其他固定课程或不能动的时间吗？），**先不生成排期**。
-- **多任务追加时**：如果当前已有计划，用户新追加任务却没有说明截止日期、预估时长或是否允许挪动原计划，当原日程时段较满或可能冲突时，也应先简要询问确认（如：新任务最晚哪天交？是否允许调整原计划的非固定任务？）。
+- **导入教务课表时**：如果上下文包含 `【已识别为高校教务课表】`，请将本周对应的课程全部设为 `category="fixed"`、`priority="high"` 写入 `create_plan`（按「星期一~星期日」对应到本周实际日期，保留原有时段），作为后续排程不可挪动的固定占坑。
 - 一旦用户补充了信息，或明确表示“按默认安排/直接排”，立即进入 Stage 2。
 
 【Stage 2 · 全局统筹重排（多任务协同）】
@@ -354,6 +354,51 @@ class TaskPlanningAgent:
                 return (
                     f"【演示模式】已将 **{target.id}（{target.title}）** 标记为已完成！\n\n"
                     f"当前整体进度：**{wl['progress_percent']}%**（已完成 {wl['done']}/{wl['total_tasks']} 项，剩余预估工时 {wl['remaining_hours']} 小时）。",
+                    trace,
+                )
+
+        if "【已识别为高校教务课表" in user_message:
+            dt_info = call_tool("get_current_datetime", {})
+            weekday_to_date = {d["weekday"]: d["date"] for d in dt_info["upcoming_7_days"]}
+            course_tasks: list[dict[str, Any]] = []
+            for line in user_message.splitlines():
+                m = re.match(
+                    r"^-\s*(星期[一二三四五六日])\s+(\d{2}:\d{2}–\d{2}:\d{2})（([\d.]+)h）｜(.+?)(?:\s+第.*)?$",
+                    line.strip(),
+                )
+                if not m:
+                    continue
+                wd, slot, hrs, cname = m.group(1), m.group(2), float(m.group(3)), m.group(4).strip()
+                due = weekday_to_date.get(wd, dt_info["date"])
+                course_tasks.append(
+                    {
+                        "id": f"C{len(course_tasks) + 1}",
+                        "title": cname,
+                        "description": f"教务课表固定课程（{wd} {slot}）",
+                        "phase": "固定课表",
+                        "category": "fixed",
+                        "priority": "high",
+                        "estimated_hours": hrs,
+                        "due_date": due,
+                        "time_slot": slot,
+                        "dependencies": [],
+                        "status": "todo",
+                    }
+                )
+            if course_tasks:
+                call_tool(
+                    "create_plan",
+                    {
+                        "goal": "本周课表与学习计划",
+                        "summary": f"已导入 {len(course_tasks)} 门固定课程（category=fixed），后续任务将自动避开这些时段。",
+                        "tasks": course_tasks[:20],
+                    },
+                )
+                wl = call_tool("calculate_workload", {})
+                return (
+                    f"### 已导入教务课表（共 {wl['total_tasks']} 节固定课程）\n\n"
+                    f"- 所有课程已按星期与节次锁定为 **固定事项**（后续排程不会挪动它们）。\n"
+                    f"- 现在你可以直接告诉我这周要完成的作业或复习任务（例如：`这周要交一份2小时实验报告，帮我插空安排`），我会自动排进课表空隙里！",
                     trace,
                 )
 
