@@ -67,6 +67,9 @@ const els = {
   exportIcsBtn: document.getElementById("exportIcsBtn"),
   exportMdBtn: document.getElementById("exportMdBtn"),
   weekStrip: document.getElementById("weekStrip"),
+  exportErrorBar: document.getElementById("exportErrorBar"),
+  exportErrorText: document.getElementById("exportErrorText"),
+  retryExportBtn: document.getElementById("retryExportBtn"),
   emptyPlanNote: document.getElementById("emptyPlanNote"),
   planContent: document.getElementById("planContent"),
   scheduleSection: document.getElementById("scheduleSection"),
@@ -766,13 +769,50 @@ els.exportMenuBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   els.exportDropdown.classList.toggle("hidden");
 });
+let lastExportAction = null;
+
+async function downloadExportFile(url, fallbackFilename) {
+  lastExportAction = () => downloadExportFile(url, fallbackFilename);
+  els.exportErrorBar.classList.add("hidden");
+  try {
+    const res = await apiFetch(url);
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const errData = await res.json();
+        if (errData.detail) msg = errData.detail;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = fallbackFilename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } catch (err) {
+    els.exportErrorText.textContent = `导出失败（${err.message}）`;
+    els.exportErrorBar.classList.remove("hidden");
+  }
+}
+
 els.exportIcsBtn.addEventListener("click", () => {
   els.exportDropdown.classList.add("hidden");
-  if (state.currentSessionId) window.open(`/api/sessions/${state.currentSessionId}/export.ics`, "_blank");
+  if (state.currentSessionId) {
+    downloadExportFile(`/api/sessions/${state.currentSessionId}/export.ics`, `plan_${state.currentSessionId}.ics`);
+  }
 });
 els.exportMdBtn.addEventListener("click", () => {
   els.exportDropdown.classList.add("hidden");
-  if (state.currentSessionId) window.open(`/api/sessions/${state.currentSessionId}/export`, "_blank");
+  if (state.currentSessionId) {
+    downloadExportFile(`/api/sessions/${state.currentSessionId}/export`, `plan_${state.currentSessionId}.md`);
+  }
+});
+els.retryExportBtn.addEventListener("click", () => {
+  if (typeof lastExportAction === "function") lastExportAction();
 });
 
 document.addEventListener("click", () => {

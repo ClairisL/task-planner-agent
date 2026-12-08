@@ -273,6 +273,47 @@ class TaskPlanningAgent:
 
         return "已达到单轮最大工具调用步数，请查看右侧任务看板中的最新规划。", trace
 
+    def _extract_constraints(self, text: str) -> dict[str, Any]:
+        """Extract days, time_slot, and max_hours constraints from text."""
+        days_match = re.search(r"(\d+)\s*天", text)
+        days_count = max(1, min(7, int(days_match.group(1)))) if days_match else None
+        if days_count is None and ("三晚" in text or "三天" in text):
+            days_count = 3
+        elif days_count is None and ("两晚" in text or "两天" in text):
+            days_count = 2
+
+        slot_match = re.search(r"(\d{1,2}:\d{2})\s*[-~～到至—–]\s*(\d{1,2}:\d{2})", text)
+        preferred_slot = f"{slot_match.group(1)}–{slot_match.group(2)}" if slot_match else ""
+
+        hours_match = re.search(r"(?:最多|总计|一共|不超过|共|上限)\s*(\d+(?:\.\d+)?)\s*(?:小时|h)", text, re.I)
+        if not hours_match:
+            hours_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:小时|h)\s*上限", text, re.I)
+        max_hours = max(0.5, float(hours_match.group(1))) if hours_match else None
+
+        return {"days": days_count, "slot": preferred_slot, "max_hours": max_hours}
+
+    def _inherit_session_constraints(self, session: SessionState, user_message: str) -> dict[str, Any]:
+        """Merge constraints from current message and prior user messages in the session."""
+        merged = self._extract_constraints(user_message)
+        for msg in reversed(session.messages):
+            if msg.role != "user":
+                continue
+            prev = self._extract_constraints(msg.content)
+            if merged["days"] is None and prev["days"] is not None:
+                merged["days"] = prev["days"]
+            if not merged["slot"] and prev["slot"]:
+                merged["slot"] = prev["slot"]
+            if merged["max_hours"] is None and prev["max_hours"] is not None:
+                merged["max_hours"] = prev["max_hours"]
+        return merged
+
+    def _slot_duration_hours(self, slot: str) -> float:
+        m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*[-–—~～到至]\s*(\d{1,2}):(\d{2})\s*$", slot or "")
+        if not m:
+            return 2.0
+        sh, sm, eh, em = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        return max(0.5, round(((eh * 60 + em) - (sh * 60 + sm)) / 60.0, 2))
+
     def _run_demo_turn(
         self,
         session: SessionState,
@@ -300,11 +341,11 @@ class TaskPlanningAgent:
             res = call_tool("export_plan_markdown", {})
             return (
                 f"【演示模式】已将当前规划导出为 Markdown 文件：`{res.get('filename')}`。\n\n"
-                f"你可以在项目 `data/exports/` 目录下找到它，或者点击右上角按钮直接下载。",
+                f"你可以在项目 `data/exports/` 目录下找到它，或者点击右上角「导出 ▾」直接下载。",
                 trace,
             )
 
-        if session.plan is not None and ("完成" in user_message or "done" in text_lower):
+        if session.plan is not None and re.search(r"标记.*?完成|已完成|做完了", user_message):
             target = next((t for t in session.plan.tasks if t.status != "done"), None)
             if target:
                 call_tool("update_task", {"task_id": target.id, "status": "done"})
@@ -315,50 +356,7 @@ class TaskPlanningAgent:
                     trace,
                 )
 
-        if session.plan is not None and re.search(r"增加|加上|添加|另外|再安排|还有", user_message):
-            dt_info = call_tool("get_current_datetime", {})
-            days = [d["date"] for d in dt_info["upcoming_7_days"]]
-            extra_title = re.sub(r"\s+", " ", user_message).strip()[:30]
-            call_tool(
-                "add_tasks",
-                {
-                    "tasks": [
-                        {
-                            "title": f"统筹安排：{extra_title}",
-                            "description": "演示样例自动错开已有日程追加的新任务。",
-                            "phase": "新增统筹",
-                            "category": "deadline",
-                            "priority": "medium",
-                            "estimated_hours": 1.5,
-                            "due_date": days[min(1, len(days) - 1)],
-                            "time_slot": "20:00–21:30",
-                        }
-                    ]
-                },
-            )
-            wl = call_tool("calculate_workload", {})
-            return (
-                f"### 演示样例：已追加新任务并与原计划统筹\n\n"
-                f"- 已将「**{extra_title}**」错开原有时段追加到日程与待办看板中。\n"
-                f"- 当前计划共 **{wl['total_tasks']} 项**，总工时 **{wl['total_hours']} 小时**。",
-                trace,
-            )
-
-        # Default: generate a realistic plan using get_current_datetime + create_plan + calculate_workload
-        trace.append(
-            TraceStep(
-                step=step_idx,
-                type="thought",
-                name="规划思考",
-                detail="需要先获取当前日期，再将目标按 WBS 拆解为可执行阶段并评估总工时。",
-            )
-        )
-        step_idx += 1
-
-        dt_info = call_tool("get_current_datetime", {})
-        days = [d["date"] for d in dt_info["upcoming_7_days"]]
-
-        if session.plan is None and len(session.messages) == 0 and not re.search(r"\d+\s*天|小时|\d{1,2}:\d{2}|直接|默认", user_message):
+        if session.plan is None and len(session.messages) == 0 and not re.search(r"\d+\s*天|三晚|两晚|小时|\d{1,2}:\d{2}|直接|默认", user_message):
             trace.append(
                 TraceStep(step=step_idx, type="answer", name="Workflow · 1. 反问确认细节", detail="询问每天可用时间与约束")
             )
@@ -370,41 +368,189 @@ class TaskPlanningAgent:
                 trace,
             )
 
-        # Parse explicit constraints from user_message so demo mode respects days / time_window / max_hours
-        days_match = re.search(r"(\d+)\s*天", user_message)
-        max_days = max(1, min(7, int(days_match.group(1)))) if days_match else 4
+        trace.append(
+            TraceStep(
+                step=step_idx,
+                type="thought",
+                name="Workflow · 1. 约束识别",
+                detail="继承会话已有日期、时段与总工时上限，准备全局统筹排程",
+            )
+        )
+        step_idx += 1
 
-        slot_match = re.search(r"(\d{1,2}:\d{2})\s*[-~～到至—–]\s*(\d{1,2}:\d{2})", user_message)
-        preferred_slot = f"{slot_match.group(1)}–{slot_match.group(2)}" if slot_match else ""
+        dt_info = call_tool("get_current_datetime", {})
+        days = [d["date"] for d in dt_info["upcoming_7_days"]]
 
-        hours_match = re.search(r"(?:最多|总计|一共|不超过|共)\s*(\d+(?:\.\d+)?)\s*(?:小时|h)", user_message, re.I)
-        max_hours = max(0.5, float(hours_match.group(1))) if hours_match else None
+        constraints = self._inherit_session_constraints(session, user_message)
+        max_days = constraints["days"] or 3
+        preferred_slot = constraints["slot"]
+        slot_cap = self._slot_duration_hours(preferred_slot) if preferred_slot else 2.0
+        max_hours = constraints["max_hours"]
 
-        goal_clean = re.sub(r"\s+", " ", user_message).strip()
-        goal_short = goal_clean[:40] + ("..." if len(goal_clean) > 40 else "")
+        # Check if this is an incremental global replan (existing plan + new task)
+        is_replan = session.plan is not None and bool(re.search(r"增加|加上|添加|另外|再安排|还有|追加|统筹|实验报告|报告", user_message))
 
-        base_steps = [
-            ("明确目标要求与大纲结构", "1. 准备与拆解", "high", "梳理核心要点、输出框架与完成标准。"),
-            ("完成主体核心内容", "2. 核心执行", "high", "集中推进最主要的内容产出，确保主干完整。"),
-            ("复核细节与最终定稿", "3. 检查交付", "high", "逐项核对要求、修正遗漏并完成最终输出。"),
-            ("整理归档与复盘总结", "3. 检查交付", "medium", "汇总成果文档，做好提交或演示准备。"),
-        ]
+        locked_tasks: list[dict[str, Any]] = []
+        if is_replan and session.plan is not None:
+            for t in session.plan.tasks:
+                if t.status == "done" or t.category == "fixed":
+                    locked_tasks.append(t.model_dump())
 
-        # Fit task count & hours within max_days and max_hours
-        task_count = min(len(base_steps), max_days) if max_days <= 3 else len(base_steps)
-        total_budget = max_hours if max_hours is not None else round(task_count * 1.5, 1)
-        per_task_hours = round(max(0.5, total_budget / task_count), 1)
+        locked_hours = sum(t["estimated_hours"] for t in locked_tasks)
+        available_capacity = round(max_days * slot_cap, 1)
+        total_budget = min(max_hours, available_capacity) if max_hours is not None else available_capacity
 
-        # Ensure sum does not exceed max_hours if specified
-        demo_tasks = []
-        remaining_budget = total_budget
-        for idx in range(task_count):
-            title, phase, priority, desc = base_steps[idx]
-            if idx == task_count - 1 and max_hours is not None:
-                hrs = round(max(0.5, remaining_budget), 1)
+        if is_replan:
+            # Extract new task name and requested hours
+            new_hours_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:小时|h)\s*(?:的)?\s*([\u4e00-\u9fa5A-Za-z0-9]+)", user_message)
+            new_hrs = float(new_hours_m.group(1)) if new_hours_m else 2.0
+            if "实验报告" in user_message:
+                new_title = "撰写实验报告"
+            elif new_hours_m:
+                new_title = f"完成{new_hours_m.group(2)[:12]}"
             else:
-                hrs = min(per_task_hours, round(max(0.5, remaining_budget), 1))
-            remaining_budget = max(0.0, remaining_budget - hrs)
+                new_title = "新增专项任务"
+
+            remaining_for_review = round(max(0.0, total_budget - locked_hours - new_hrs), 1)
+            if total_budget - locked_hours < new_hrs:
+                short_by = round(new_hrs - (total_budget - locked_hours), 1)
+                return (
+                    f"### 约束冲突提示：可用工时不足\n\n"
+                    f"- 当前可用总工时上限为 **{total_budget} 小时**（{max_days} 天 × 每天 {slot_cap}h），"
+                    f"已锁定事项占用 {locked_hours} 小时，**还缺少 {short_by} 小时** 才能同时排下「{new_title}（{new_hrs}h）」。\n"
+                    f"- 建议增加可用天数/每日时段，或放宽总工时上限后再试。",
+                    trace,
+                )
+
+            # Build globally rebalanced task list
+            review_slots = max(0, int(round(remaining_for_review / slot_cap)))
+            new_slots = max(1, int(round(new_hrs / slot_cap)))
+            review_names = ["梳理考试重点", "限时练习与错题复盘", "高频考点查漏补缺"]
+
+            rebalanced: list[dict[str, Any]] = list(locked_tasks)
+            used_dates = {(t["due_date"], t["time_slot"]) for t in locked_tasks}
+
+            free_days = [days[i] for i in range(min(max_days, len(days))) if (days[i], preferred_slot or "19:00–21:00") not in used_dates]
+            slot_str = preferred_slot or "19:00–21:00"
+
+            idx_day = 0
+            tid = len(rebalanced) + 1
+            # Put first review block, then deadline-sensitive new task (e.g. before Friday), then remaining review
+            if review_slots >= 1 and idx_day < len(free_days):
+                rebalanced.append(
+                    {
+                        "id": f"T{tid}",
+                        "title": review_names[0],
+                        "description": "提炼核心考点框架，标注薄弱章节。",
+                        "phase": "核心复习",
+                        "category": "deadline",
+                        "priority": "high",
+                        "estimated_hours": min(slot_cap, remaining_for_review),
+                        "due_date": free_days[idx_day],
+                        "time_slot": slot_str,
+                        "dependencies": [],
+                        "status": "todo",
+                    }
+                )
+                tid += 1
+                idx_day += 1
+
+            for _ in range(new_slots):
+                if idx_day < len(free_days):
+                    rebalanced.append(
+                        {
+                            "id": f"T{tid}",
+                            "title": new_title,
+                            "description": "按要求在截止前完成并核对提交格式。",
+                            "phase": "实验报告",
+                            "category": "deadline",
+                            "priority": "high",
+                            "estimated_hours": min(slot_cap, new_hrs),
+                            "due_date": free_days[idx_day],
+                            "time_slot": slot_str,
+                            "dependencies": [],
+                            "status": "todo",
+                        }
+                    )
+                    tid += 1
+                    idx_day += 1
+
+            for r_i in range(1, review_slots):
+                if idx_day < len(free_days):
+                    rebalanced.append(
+                        {
+                            "id": f"T{tid}",
+                            "title": review_names[min(r_i, len(review_names) - 1)],
+                            "description": "结合真题限时训练并复盘错题。",
+                            "phase": "核心复习",
+                            "category": "deadline",
+                            "priority": "high",
+                            "estimated_hours": min(slot_cap, remaining_for_review),
+                            "due_date": free_days[idx_day],
+                            "time_slot": slot_str,
+                            "dependencies": [],
+                            "status": "todo",
+                        }
+                    )
+                    tid += 1
+                    idx_day += 1
+
+            goal_title = session.plan.goal if session.plan else "本周综合计划"
+            call_tool(
+                "create_plan",
+                {
+                    "goal": f"{goal_title} + {new_title}",
+                    "summary": f"已按 {max_days} 天（{slot_str}）、总计 {total_budget}h 上限全局重排。",
+                    "tasks": rebalanced,
+                },
+            )
+            wl = call_tool("calculate_workload", {})
+            trace.append(TraceStep(step=step_idx, type="answer", name="Workflow · 4. 输出统筹方案", detail="完成全局重排"))
+
+            reply = (
+                f"### 已完成全局统筹重排\n\n"
+                f"- **工时分配**：核心复习 **{remaining_for_review} 小时** + {new_title} **{new_hrs} 小时**，总计 **{wl['total_hours']} 小时**（未超 {total_budget}h 上限）。\n"
+                f"- **冲突校验**：同日重叠 **{len(wl['schedule_conflicts'])} 项**，超时段任务 **{len(wl['duration_mismatches'])} 项**。\n"
+                f"- 右侧日程与待办已同步更新。"
+            )
+            return reply, trace
+
+        # First-round plan generation with concrete, domain-specific task names
+        goal_clean = re.sub(r"\s+", " ", user_message).strip()
+        goal_short = goal_clean[:36] + ("..." if len(goal_clean) > 36 else "")
+
+        if "复习" in user_message or "考试" in user_message:
+            action_steps = [
+                ("梳理考试重点", "1. 知识梳理", "high", "整理考纲框架，标记高频考点与薄弱章节。"),
+                ("专题突破与例题精练", "2. 核心突破", "high", "集中攻克重点题型与核心概念。"),
+                ("限时练习与错题复盘", "3. 冲刺验收", "high", "按考试节奏限时模拟并复盘错题。"),
+                ("高频考点考前速记", "3. 冲刺验收", "medium", "考前快速过一遍公式、概念与易错点。"),
+            ]
+        elif "作业" in user_message or "PPT" in user_message or "答辩" in user_message:
+            action_steps = [
+                ("明确作业要求与结构大纲", "1. 需求拆解", "high", "核对评分标准，列出需要交付的模块与材料。"),
+                ("完成核心代码与实验验证", "2. 核心实现", "high", "打通主流程并记录关键运行结果。"),
+                ("制作答辩PPT与讲稿", "3. 展示准备", "high", "提炼架构图、演示流程与核心亮点。"),
+                ("全流程彩排与材料检查", "3. 展示准备", "medium", "核对文件命名、环境稳定性与时间控制。"),
+            ]
+        else:
+            action_steps = [
+                ("拆解目标与确认交付标准", "1. 启动准备", "high", "明确阶段里程碑与最终交付物。"),
+                ("推进核心模块执行", "2. 核心推进", "high", "集中完成最关键的主体任务。"),
+                ("自测检查与细节优化", "3. 检查交付", "high", "对照目标查漏补缺并定稿。"),
+                ("汇总归档与复盘", "3. 检查交付", "medium", "整理输出文档并做好收尾。"),
+            ]
+
+        task_count = min(len(action_steps), max_days) if max_days <= 3 else len(action_steps)
+        budget = total_budget
+        per_task_hours = round(max(0.5, min(slot_cap, budget / task_count)), 1)
+
+        demo_tasks = []
+        rem = budget
+        for idx in range(task_count):
+            title, phase, priority, desc = action_steps[idx]
+            hrs = round(max(0.5, min(slot_cap, rem)), 1) if idx == task_count - 1 else min(per_task_hours, round(max(0.5, rem), 1))
+            rem = max(0.0, rem - hrs)
 
             day_idx = min(idx, len(days) - 1, max_days - 1)
             if preferred_slot:
@@ -439,7 +585,7 @@ class TaskPlanningAgent:
             },
         )
         wl = call_tool("calculate_workload", {})
-        trace.append(TraceStep(step=step_idx, type="answer", name="生成回复", detail="完成演示样例"))
+        trace.append(TraceStep(step=step_idx, type="answer", name="Workflow · 4. 输出统筹方案", detail="完成演示样例"))
 
         constraint_note = (
             f"- **约束核对**：已按 **{max_days} 天**、总工时 **{wl['total_hours']} 小时**"
@@ -450,7 +596,7 @@ class TaskPlanningAgent:
             f"### 演示样例：「{goal_short}」\n\n"
             f"- **任务总数**：{wl['total_tasks']} 项，预估总耗时 **{wl['total_hours']} 小时**\n"
             f"{constraint_note}\n"
-            f"> **说明**：当前运行在**免 Key 演示模式**（仅生成固定规则样例，非真实 AI 语义理解）。点击右上角「API 设置」填入你自己的 DeepSeek 或兼容 API Key，即可启用真实大模型按任意复杂要求智能拆解！"
+            f"> **说明**：当前运行在**免 Key 演示模式**（规则样例）。点击右上角「设置」填入你自己的 API Key，即可启用真实大模型推理！"
         )
         return reply, trace
 

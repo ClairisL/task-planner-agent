@@ -258,18 +258,48 @@ def test_visitor_session_isolation_and_constraints() -> None:
         get_b = client.get(f"/api/sessions/{sid_a}", headers=headers_b)
         assert get_b.status_code == 404
 
-        # Multi-task incremental merge in same session
-        res_a2 = client.post(
-            "/api/chat",
-            headers=headers_a,
-            json={
-                "session_id": sid_a,
-                "message": "另外再安排一个数据库复习任务",
-                "demo_mode": True,
-            },
-        )
-        assert res_a2.status_code == 200
-        merged_tasks = res_a2.json()["session"]["plan"]["tasks"]
-        assert len(merged_tasks) == len(tasks_a) + 1
+        # Multi-turn reproduction: vague goal -> clarify -> 3-night 6h -> add 2h report -> rebalance to 4h + 2h = 6h
+        sid_repro = client.post("/api/sessions", headers=headers_a).json()["session"]["session_id"]
+        try:
+            r1 = client.post(
+                "/api/chat",
+                headers=headers_a,
+                json={"session_id": sid_repro, "message": "帮我准备下周的期末考试", "demo_mode": True},
+            )
+            assert r1.status_code == 200
+            assert r1.json()["session"]["plan"] is None
+
+            r2 = client.post(
+                "/api/chat",
+                headers=headers_a,
+                json={
+                    "session_id": sid_repro,
+                    "message": "本周二至周四每天 19:00–21:00 有空，总计最多 6 小时，安排期末核心复习",
+                    "demo_mode": True,
+                },
+            )
+            assert r2.status_code == 200
+            t2 = r2.json()["session"]["plan"]["tasks"]
+            assert len(t2) == 3
+            assert sum(t["estimated_hours"] for t in t2) == 6.0
+            assert all(t["time_slot"] == "19:00–21:00" for t in t2)
+
+            r3 = client.post(
+                "/api/chat",
+                headers=headers_a,
+                json={
+                    "session_id": sid_repro,
+                    "message": "另外我周五前还要交一份2小时的实验报告，保留三晚和6小时上限，将复习缩到4小时",
+                    "demo_mode": True,
+                },
+            )
+            assert r3.status_code == 200
+            t3 = r3.json()["session"]["plan"]["tasks"]
+            assert len(t3) == 3
+            assert sum(t["estimated_hours"] for t in t3) == 6.0
+            assert all(t["time_slot"] == "19:00–21:00" for t in t3)
+            assert any("实验报告" in t["title"] for t in t3)
+        finally:
+            client.delete(f"/api/sessions/{sid_repro}", headers=headers_a)
     finally:
         client.delete(f"/api/sessions/{sid_a}", headers=headers_a)
