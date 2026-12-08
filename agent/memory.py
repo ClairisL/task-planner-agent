@@ -26,27 +26,30 @@ class SessionMemory:
             safe_id = "default"
         return self.sessions_dir / f"{safe_id}.json"
 
-    def create_session(self, title: str = "新任务规划") -> SessionState:
+    def create_session(self, title: str = "新任务规划", owner_id: str = "default") -> SessionState:
         """Create and persist a new planning session."""
-        session = SessionState(session_id=uuid.uuid4().hex[:12], title=title)
+        session = SessionState(session_id=uuid.uuid4().hex[:12], owner_id=owner_id, title=title)
         self.save_session(session)
         return session
 
-    def get_session(self, session_id: str) -> SessionState | None:
-        """Load a session by ID, returning None if not found."""
+    def get_session(self, session_id: str, owner_id: str | None = None) -> SessionState | None:
+        """Load a session by ID, returning None if not found or owner mismatch."""
         path = self._session_path(session_id)
         if not path.exists():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-        return SessionState.model_validate(data)
+        session = SessionState.model_validate(data)
+        if owner_id is not None and session.owner_id != owner_id:
+            return None
+        return session
 
-    def get_or_create(self, session_id: str | None) -> SessionState:
+    def get_or_create(self, session_id: str | None, owner_id: str = "default") -> SessionState:
         """Return an existing session or create a new one if missing."""
         if session_id:
-            existing = self.get_session(session_id)
+            existing = self.get_session(session_id, owner_id=owner_id)
             if existing is not None:
                 return existing
-        return self.create_session()
+        return self.create_session(owner_id=owner_id)
 
     def save_session(self, session: SessionState) -> None:
         """Persist session state to disk."""
@@ -57,12 +60,15 @@ class SessionMemory:
             encoding="utf-8",
         )
 
-    def list_sessions(self) -> list[dict[str, str | int]]:
-        """List all saved sessions ordered by most recently updated."""
+    def list_sessions(self, owner_id: str | None = None) -> list[dict[str, str | int]]:
+        """List saved sessions for a specific owner ordered by most recently updated."""
         items: list[dict[str, str | int]] = []
         for file in self.sessions_dir.glob("*.json"):
             try:
                 data = json.loads(file.read_text(encoding="utf-8"))
+                session_owner = data.get("owner_id", "default")
+                if owner_id is not None and session_owner != owner_id:
+                    continue
                 plan = data.get("plan")
                 task_count = len(plan.get("tasks", [])) if isinstance(plan, dict) else 0
                 items.append(
@@ -78,11 +84,15 @@ class SessionMemory:
         items.sort(key=lambda x: str(x["updated_at"]), reverse=True)
         return items
 
-    def delete_session(self, session_id: str) -> bool:
-        """Delete a session file if it exists."""
+    def delete_session(self, session_id: str, owner_id: str | None = None) -> bool:
+        """Delete a session file if it exists and matches owner_id."""
         path = self._session_path(session_id)
-        if path.exists():
-            path.unlink()
-            return True
-        return False
+        if not path.exists():
+            return False
+        if owner_id is not None:
+            session = self.get_session(session_id, owner_id=owner_id)
+            if session is None:
+                return False
+        path.unlink()
+        return True
 

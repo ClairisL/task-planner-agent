@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from openai import OpenAI
@@ -19,7 +20,7 @@ SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（T
 工作准则：
 1. **先感知时间**：制定新计划或安排日期前，先调用 `get_current_datetime` 获取当前真实日期和未来7天对照表。
 2. **结构化拆解（WBS）**：制定计划时调用 `create_plan`，将目标拆解为 5~10 个粒度适中、可直接执行的子任务（包含阶段 `phase`、日程分类 `category`：`fixed` 固定事项/`deadline` 限期任务/`life` 生活安排、优先级 `high/medium/low`、预估工时 `estimated_hours`、建议日期 `due_date` 与具体时段 `time_slot` 如 `09:00–11:00`，以及依赖 `dependencies`）。
-3. **工作量校验**：创建或大幅调整计划后，调用 `calculate_workload` 核对总工时和每天的任务量，并在回复中提醒用户是否过载或需要注意关键路径。
+3. **硬约束严格校验**：如果用户指定了**天数上限、每日可用时段（如 19:00–20:00）或总工时上限（如最多 3 小时）**，必须严格遵守，绝不能超出可用时段或强行塞入无关任务；调用 `calculate_workload` 核对后，如果发现时间不够排不下，必须在回复中明确算出“还需要多长时间”以及建议删减哪些低优先级事项。
 4. **动态追踪**：当用户说“完成了某项”“推迟某个任务”“补充一个步骤”或“导出计划”时，精准调用 `update_task`、`add_tasks` 或 `export_plan_markdown`。
 5. **清晰回应**：最后用简洁、有条理的中文向用户汇报规划结果、重点注意事项和下一步建议行动。
 """
@@ -234,105 +235,87 @@ class TaskPlanningAgent:
         dt_info = call_tool("get_current_datetime", {})
         days = [d["date"] for d in dt_info["upcoming_7_days"]]
 
-        goal = user_message.strip()[:50]
-        demo_tasks = [
-            {
-                "id": "T1",
-                "title": "明确目标边界与验收标准",
-                "description": f"围绕「{goal}」梳理核心需求、截止时间与交付物清单。",
-                "phase": "1. 启动规划",
-                "category": "deadline",
-                "priority": "high",
-                "estimated_hours": 1.0,
-                "due_date": days[0],
-                "time_slot": "08:00–09:00",
-                "dependencies": [],
-                "status": "todo",
-            },
-            {
-                "id": "T2",
-                "title": "收集参考资料与环境准备",
-                "description": "整理所需文档、工具账号、参考案例或基础模板。",
-                "phase": "1. 启动规划",
-                "category": "fixed",
-                "priority": "high",
-                "estimated_hours": 1.5,
-                "due_date": days[0],
-                "time_slot": "09:30–11:00",
-                "dependencies": ["T1"],
-                "status": "todo",
-            },
-            {
-                "id": "T3",
-                "title": "搭建核心框架与主流程",
-                "description": "完成最关键的核心模块/主干内容，确保最小闭环跑通。",
-                "phase": "2. 核心执行",
-                "category": "deadline",
-                "priority": "high",
-                "estimated_hours": 3.0,
-                "due_date": days[1],
-                "time_slot": "14:00–17:00",
-                "dependencies": ["T2"],
-                "status": "todo",
-            },
-            {
-                "id": "T4",
-                "title": "补充细节功能与异常处理",
-                "description": "完善边界情况、交互体验或补充论据与数据支撑。",
-                "phase": "2. 核心执行",
-                "category": "deadline",
-                "priority": "medium",
-                "estimated_hours": 2.5,
-                "due_date": days[2],
-                "time_slot": "19:00–21:30",
-                "dependencies": ["T3"],
-                "status": "todo",
-            },
-            {
-                "id": "T5",
-                "title": "运动放松与状态调整",
-                "description": "保持节奏，适当跑步或休息，避免连续高压疲劳。",
-                "phase": "生活平衡",
-                "category": "life",
-                "priority": "low",
-                "estimated_hours": 0.8,
-                "due_date": days[3],
-                "time_slot": "08:00–08:45",
-                "dependencies": [],
-                "status": "todo",
-            },
-            {
-                "id": "T6",
-                "title": "全面自测与最终交付",
-                "description": "对照验收标准逐项检查，输出最终文档或演示文稿。",
-                "phase": "3. 验收交付",
-                "category": "deadline",
-                "priority": "high",
-                "estimated_hours": 2.0,
-                "due_date": days[4],
-                "time_slot": "14:00–16:00",
-                "dependencies": ["T4"],
-                "status": "todo",
-            },
+        # Parse explicit constraints from user_message so demo mode respects days / time_window / max_hours
+        days_match = re.search(r"(\d+)\s*天", user_message)
+        max_days = max(1, min(7, int(days_match.group(1)))) if days_match else 4
+
+        slot_match = re.search(r"(\d{1,2}:\d{2})\s*[-~～到至—–]\s*(\d{1,2}:\d{2})", user_message)
+        preferred_slot = f"{slot_match.group(1)}–{slot_match.group(2)}" if slot_match else ""
+
+        hours_match = re.search(r"(?:最多|总计|一共|不超过|共)\s*(\d+(?:\.\d+)?)\s*(?:小时|h)", user_message, re.I)
+        max_hours = max(0.5, float(hours_match.group(1))) if hours_match else None
+
+        goal_clean = re.sub(r"\s+", " ", user_message).strip()
+        goal_short = goal_clean[:40] + ("..." if len(goal_clean) > 40 else "")
+
+        base_steps = [
+            ("明确目标要求与大纲结构", "1. 准备与拆解", "high", "梳理核心要点、输出框架与完成标准。"),
+            ("完成主体核心内容", "2. 核心执行", "high", "集中推进最主要的内容产出，确保主干完整。"),
+            ("复核细节与最终定稿", "3. 检查交付", "high", "逐项核对要求、修正遗漏并完成最终输出。"),
+            ("整理归档与复盘总结", "3. 检查交付", "medium", "汇总成果文档，做好提交或演示准备。"),
         ]
+
+        # Fit task count & hours within max_days and max_hours
+        task_count = min(len(base_steps), max_days) if max_days <= 3 else len(base_steps)
+        total_budget = max_hours if max_hours is not None else round(task_count * 1.5, 1)
+        per_task_hours = round(max(0.5, total_budget / task_count), 1)
+
+        # Ensure sum does not exceed max_hours if specified
+        demo_tasks = []
+        remaining_budget = total_budget
+        for idx in range(task_count):
+            title, phase, priority, desc = base_steps[idx]
+            if idx == task_count - 1 and max_hours is not None:
+                hrs = round(max(0.5, remaining_budget), 1)
+            else:
+                hrs = min(per_task_hours, round(max(0.5, remaining_budget), 1))
+            remaining_budget = max(0.0, remaining_budget - hrs)
+
+            day_idx = min(idx, len(days) - 1, max_days - 1)
+            if preferred_slot:
+                slot = preferred_slot
+            else:
+                start_h = 19 if ("晚上" in user_message or "19:" in user_message) else 9 + (idx % 2) * 5
+                end_h = start_h + max(1, int(round(hrs)))
+                slot = f"{start_h:02d}:00–{min(22, end_h):02d}:00"
+
+            demo_tasks.append(
+                {
+                    "id": f"T{idx + 1}",
+                    "title": title,
+                    "description": desc,
+                    "phase": phase,
+                    "category": "deadline",
+                    "priority": priority,
+                    "estimated_hours": hrs,
+                    "due_date": days[day_idx],
+                    "time_slot": slot,
+                    "dependencies": [f"T{idx}"] if idx > 0 else [],
+                    "status": "todo",
+                }
+            )
 
         call_tool(
             "create_plan",
             {
-                "goal": goal,
-                "summary": "采用「启动规划 → 核心执行 → 验收交付」三阶段推进，优先打通最小可用闭环，再逐步完善细节。",
+                "goal": goal_short,
+                "summary": f"演示样例（按 {max_days} 天、总计 {sum(t['estimated_hours'] for t in demo_tasks):.1f}h 约束生成）。",
                 "tasks": demo_tasks,
             },
         )
         wl = call_tool("calculate_workload", {})
-        trace.append(TraceStep(step=step_idx, type="answer", name="生成回复", detail="完成演示规划"))
+        trace.append(TraceStep(step=step_idx, type="answer", name="生成回复", detail="完成演示样例"))
 
+        constraint_note = (
+            f"- **约束核对**：已按 **{max_days} 天**、总工时 **{wl['total_hours']} 小时**"
+            + (f"（时段 `{preferred_slot}`）" if preferred_slot else "")
+            + " 排入。\n"
+        )
         reply = (
-            f"【演示模式】已为你制定关于「**{goal}**」的结构化任务规划：\n\n"
-            f"- **任务总数**：{wl['total_tasks']} 项，预计总耗时 **{wl['total_hours']} 小时**\n"
-            f"- **高优先级关键任务**：T1、T2、T3、T5（建议优先按依赖顺序推进）\n"
-            f"- **节奏建议**：今天先完成 T1 和 T2（共 2.5h），为明天核心执行打好基础。\n\n"
-            f"> 提示：当前运行在**免 Key 演示模式**。点击右上角「API 设置」填入你的 DeepSeek API Key，即可启用真实的 DeepSeek 大模型推理！"
+            f"### 演示样例：「{goal_short}」\n\n"
+            f"- **任务总数**：{wl['total_tasks']} 项，预估总耗时 **{wl['total_hours']} 小时**\n"
+            f"{constraint_note}\n"
+            f"> **说明**：当前运行在**免 Key 演示模式**（仅生成固定规则样例，非真实 AI 语义理解）。点击右上角「API 设置」填入你自己的 DeepSeek 或兼容 API Key，即可启用真实大模型按任意复杂要求智能拆解！"
         )
         return reply, trace
 

@@ -1,4 +1,14 @@
+function getOrCreateClientId() {
+  let cid = localStorage.getItem("tp_client_id");
+  if (!cid) {
+    cid = "u_" + Math.random().toString(36).slice(2, 12);
+    localStorage.setItem("tp_client_id", cid);
+  }
+  return cid;
+}
+
 const state = {
+  clientId: getOrCreateClientId(),
   currentSessionId: null,
   currentSession: null,
   hasEnvKey: false,
@@ -11,6 +21,11 @@ const state = {
     demoMode: localStorage.getItem("tp_demo_mode") === "true",
   },
 };
+
+function apiFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}), "X-Client-Id": state.clientId };
+  return fetch(url, { ...options, headers });
+}
 
 const els = {
   workspaceLayout: document.getElementById("workspaceLayout"),
@@ -40,6 +55,8 @@ const els = {
   todoMetaSummary: document.getElementById("todoMetaSummary"),
   progressFill: document.getElementById("progressFill"),
   todoList: document.getElementById("todoList"),
+  mobilePlanBanner: document.getElementById("mobilePlanBanner"),
+  jumpToBoardBtn: document.getElementById("jumpToBoardBtn"),
   modeBadge: document.getElementById("modeBadge"),
   modeBadgeText: document.getElementById("modeBadgeText"),
   settingsModal: document.getElementById("settingsModal"),
@@ -206,7 +223,7 @@ function renderMarkdown(raw) {
 
 function updateModeBadge() {
   const isLive = !state.settings.demoMode && (Boolean(state.settings.apiKey.trim()) || state.hasEnvKey);
-  els.modeBadgeText.textContent = isLive ? `DeepSeek · ${state.settings.model}` : "免 Key 演示模式";
+  els.modeBadgeText.textContent = isLive ? `DeepSeek · ${state.settings.model}` : "演示模式";
   els.modeBadge.className = `mode-badge ${isLive ? "live" : "demo"}`;
 }
 
@@ -224,7 +241,7 @@ async function fetchConfigStatus() {
 }
 
 async function loadSessions() {
-  const res = await fetch("/api/sessions");
+  const res = await apiFetch("/api/sessions");
   const data = await res.json();
   renderSessionList(data.sessions || []);
 
@@ -258,7 +275,7 @@ function renderSessionList(sessions) {
 }
 
 async function createNewSession() {
-  const res = await fetch("/api/sessions", { method: "POST" });
+  const res = await apiFetch("/api/sessions", { method: "POST" });
   const data = await res.json();
   state.currentSession = data.session;
   state.currentSessionId = data.session.session_id;
@@ -267,13 +284,13 @@ async function createNewSession() {
 }
 
 async function refreshSessionListOnly() {
-  const res = await fetch("/api/sessions");
+  const res = await apiFetch("/api/sessions");
   const data = await res.json();
   renderSessionList(data.sessions || []);
 }
 
 async function selectSession(sessionId) {
-  const res = await fetch(`/api/sessions/${sessionId}`);
+  const res = await apiFetch(`/api/sessions/${sessionId}`);
   if (!res.ok) return;
   const data = await res.json();
   state.currentSession = data.session;
@@ -283,7 +300,7 @@ async function selectSession(sessionId) {
 }
 
 async function deleteSession(sessionId) {
-  await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+  await apiFetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
   if (state.currentSessionId === sessionId) {
     state.currentSessionId = null;
     state.currentSession = null;
@@ -305,7 +322,7 @@ function renderMessages(messages) {
     const welcome = document.createElement("div");
     welcome.className = "msg assistant";
     welcome.innerHTML = renderMarkdown(
-      "你好！我是你的 **AI 任务规划智能体**。\n\n告诉我你的目标、截止时间或每天可用时间，我会：\n- 自动感知当前日期并拆解为可执行子任务\n- 评估总工时与优先级依赖\n- 支持直接导出为 **Markdown 清单** 或 **日历日程 (.ics)** 提醒"
+      "你好！我是你的 **AI 任务规划智能体**。\n\n你可以直接输入目标与约束，或点击下方示例填入输入框修改后再发送：\n- **示例**：*我有 3 天时间，每天 19:00–21:00 有空，总计最多 6 小时，帮我安排复习计划*\n- **导入文档**：点击左下角回形针按钮，可上传 `.pdf` / `.docx` / `.md` / `.txt` 要求文档自动拆解"
     );
     els.chatMessages.appendChild(welcome);
     return;
@@ -384,6 +401,7 @@ function assignFallbackSlot(cursorHour, durationHours) {
 
 function applyBoardVisibility() {
   const hasPlan = Boolean(state.currentSession?.plan?.tasks?.length);
+  els.mobilePlanBanner.classList.toggle("hidden", !hasPlan);
   if (!hasPlan) {
     els.emptyBoard.classList.remove("hidden");
     els.scheduleCard.classList.add("hidden");
@@ -510,7 +528,7 @@ function renderBoard(plan) {
 
 async function updateTaskStatus(taskId, status) {
   if (!state.currentSessionId) return;
-  const res = await fetch(`/api/sessions/${state.currentSessionId}/tasks/${taskId}`, {
+  const res = await apiFetch(`/api/sessions/${state.currentSessionId}/tasks/${taskId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ status }),
@@ -599,7 +617,7 @@ async function sendMessage(text) {
   els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
 
   try {
-    const res = await fetch("/api/chat", {
+    const res = await apiFetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -679,9 +697,15 @@ els.chatInput.addEventListener("keydown", (e) => {
 });
 
 els.quickPrompts.addEventListener("click", (e) => {
-  if (e.target.classList.contains("chip")) {
-    sendMessage(e.target.dataset.prompt);
+  const chip = e.target.closest(".chip");
+  if (chip) {
+    els.chatInput.value = chip.dataset.prompt || "";
+    els.chatInput.focus();
   }
+});
+
+els.jumpToBoardBtn.addEventListener("click", () => {
+  document.querySelector(".board-panel")?.scrollIntoView({ behavior: "smooth" });
 });
 
 // Settings modal
@@ -716,6 +740,9 @@ els.saveSettingsBtn.addEventListener("click", () => {
 });
 
 (async function init() {
+  if (window.innerWidth <= 900) {
+    els.workspaceLayout.classList.add("sidebar-collapsed");
+  }
   await fetchConfigStatus();
   await loadSessions();
 })();

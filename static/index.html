@@ -38,7 +38,7 @@
       <div class="topbar-right">
         <div id="modeBadge" class="mode-badge demo">
           <span class="status-dot" aria-hidden="true"></span>
-          <span id="modeBadgeText">免 Key 演示模式</span>
+          <span id="modeBadgeText">演示模式</span>
         </div>
         <button id="openSettingsBtn" class="btn-outline" aria-label="打开 API 设置">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -70,10 +70,14 @@
         <div id="chatMessages" class="chat-messages"></div>
 
         <div class="composer-wrap">
+          <div id="mobilePlanBanner" class="mobile-plan-banner hidden">
+            <span>已生成日程与待办</span>
+            <button type="button" id="jumpToBoardBtn" class="btn-outline-sm">查看日程与待办 ↓</button>
+          </div>
           <div class="quick-prompts" id="quickPrompts">
             <button type="button" class="chip" data-prompt="帮我制定一个「5天内完成AI智能体课程作业并准备答辩PPT」的详细任务计划">课程作业与答辩规划</button>
             <button type="button" class="chip" data-prompt="我下周要考数据库期末考试，帮我安排一个7天复习冲刺计划">7天期末复习计划</button>
-            <button type="button" class="chip" data-prompt="我想用两周时间从零学会 FastAPI 并做出一个个人项目，请帮我拆解任务">两周技术学习路线</button>
+            <button type="button" class="chip" data-prompt="我有3天时间，每天19:00-21:00有空，总计最多6小时，帮我安排核心复习任务">3天晚间6小时冲刺</button>
           </div>
 
           <div id="attachmentBar" class="attachment-bar hidden">
@@ -214,7 +218,7 @@
       <div class="modal-body">
         <label class="toggle-row">
           <input type="checkbox" id="demoModeToggle" />
-          <span>启用免 Key 演示模式（无需联网或 API Key，用于离线测试与演示）</span>
+          <span>启用免 Key 演示模式（无需填写 API Key，使用内置样例演示）</span>
         </label>
 
         <div class="form-group">

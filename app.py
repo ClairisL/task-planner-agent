@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -70,28 +70,40 @@ def config_status() -> dict[str, object]:
     }
 
 
+def _resolve_owner_id(x_client_id: str | None) -> str:
+    """Sanitize per-browser client ID for session isolation."""
+    if not x_client_id:
+        return "default"
+    cleaned = "".join(ch for ch in x_client_id if ch.isalnum() or ch in ("-", "_"))[:40]
+    return cleaned or "default"
+
+
 @app.get("/api/sessions")
-def list_sessions() -> dict[str, object]:
-    return {"sessions": memory.list_sessions()}
+def list_sessions(x_client_id: str | None = Header(default=None)) -> dict[str, object]:
+    owner_id = _resolve_owner_id(x_client_id)
+    return {"sessions": memory.list_sessions(owner_id=owner_id)}
 
 
 @app.post("/api/sessions")
-def create_session() -> dict[str, object]:
-    session = memory.create_session()
+def create_session(x_client_id: str | None = Header(default=None)) -> dict[str, object]:
+    owner_id = _resolve_owner_id(x_client_id)
+    session = memory.create_session(owner_id=owner_id)
     return {"session": session.model_dump()}
 
 
 @app.get("/api/sessions/{session_id}")
-def get_session(session_id: str) -> dict[str, object]:
-    session = memory.get_session(session_id)
+def get_session(session_id: str, x_client_id: str | None = Header(default=None)) -> dict[str, object]:
+    owner_id = _resolve_owner_id(x_client_id) if x_client_id else None
+    session = memory.get_session(session_id, owner_id=owner_id)
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
     return {"session": session.model_dump()}
 
 
 @app.delete("/api/sessions/{session_id}")
-def delete_session(session_id: str) -> dict[str, bool]:
-    deleted = memory.delete_session(session_id)
+def delete_session(session_id: str, x_client_id: str | None = Header(default=None)) -> dict[str, bool]:
+    owner_id = _resolve_owner_id(x_client_id) if x_client_id else None
+    deleted = memory.delete_session(session_id, owner_id=owner_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="会话不存在")
     return {"ok": True}
@@ -119,8 +131,9 @@ async def upload_file(file: UploadFile = File(...)) -> dict[str, Any]:
 
 
 @app.post("/api/chat")
-def chat(req: ChatRequest) -> dict[str, object]:
-    session = memory.get_or_create(req.session_id)
+def chat(req: ChatRequest, x_client_id: str | None = Header(default=None)) -> dict[str, object]:
+    owner_id = _resolve_owner_id(x_client_id)
+    session = memory.get_or_create(req.session_id, owner_id=owner_id)
     try:
         reply, trace = agent.run_turn(
             session=session,
@@ -141,8 +154,14 @@ def chat(req: ChatRequest) -> dict[str, object]:
 
 
 @app.patch("/api/sessions/{session_id}/tasks/{task_id}")
-def update_task_status(session_id: str, task_id: str, body: TaskStatusUpdate) -> dict[str, object]:
-    session = memory.get_session(session_id)
+def update_task_status(
+    session_id: str,
+    task_id: str,
+    body: TaskStatusUpdate,
+    x_client_id: str | None = Header(default=None),
+) -> dict[str, object]:
+    owner_id = _resolve_owner_id(x_client_id) if x_client_id else None
+    session = memory.get_session(session_id, owner_id=owner_id)
     if session is None or session.plan is None:
         raise HTTPException(status_code=404, detail="会话或计划不存在")
 

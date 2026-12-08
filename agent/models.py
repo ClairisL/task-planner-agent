@@ -60,6 +60,7 @@ class SessionState(BaseModel):
     """Complete persisted state for a planning session."""
 
     session_id: str
+    owner_id: str = Field(default="default", description="Client/visitor isolation ID")
     title: str = "新任务规划"
     plan: TaskPlan | None = None
     messages: list[ChatMessage] = Field(default_factory=list)

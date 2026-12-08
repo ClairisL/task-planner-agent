@@ -85,7 +85,7 @@ def test_fastapi_demo_flow() -> None:
         assert chat_res.status_code == 200
         payload = chat_res.json()
         assert len(payload["trace"]) >= 4
-        assert len(payload["session"]["plan"]["tasks"]) >= 4
+        assert len(payload["session"]["plan"]["tasks"]) == 3
 
         patch_res = client.patch(
             f"/api/sessions/{session_id}/tasks/T1",
@@ -130,7 +130,7 @@ def test_bot_and_health_endpoints() -> None:
         data = webhook_res.json()
         assert data["ok"] is True
         assert data["plan"] is not None
-        assert len(data["plan"]["tasks"]) >= 4
+        assert len(data["plan"]["tasks"]) == 2
     finally:
         client.delete("/api/sessions/bot_test_user")
 
@@ -153,3 +153,37 @@ def test_file_upload_endpoint() -> None:
         files={"file": ("malware.exe", b"MZ", "application/octet-stream")},
     )
     assert bad_res.status_code == 400
+
+
+def test_visitor_session_isolation_and_constraints() -> None:
+    client = TestClient(app)
+    headers_a = {"X-Client-Id": "visitor_a_123"}
+    headers_b = {"X-Client-Id": "visitor_b_456"}
+
+    res_a = client.post(
+        "/api/chat",
+        headers=headers_a,
+        json={
+            "message": "3天、每天只在 19:00–20:00 有空、总计最多 3 小时，完成课程短文",
+            "demo_mode": True,
+        },
+    )
+    assert res_a.status_code == 200
+    data_a = res_a.json()
+    sid_a = data_a["session"]["session_id"]
+    tasks_a = data_a["session"]["plan"]["tasks"]
+
+    try:
+        # P1: verify constraints respected
+        assert len(tasks_a) <= 3
+        assert sum(t["estimated_hours"] for t in tasks_a) <= 3.01
+        assert all(t["time_slot"] == "19:00–20:00" for t in tasks_a)
+
+        # P0: verify visitor B cannot see or access visitor A's session
+        list_b = client.get("/api/sessions", headers=headers_b).json()["sessions"]
+        assert all(s["session_id"] != sid_a for s in list_b)
+
+        get_b = client.get(f"/api/sessions/{sid_a}", headers=headers_b)
+        assert get_b.status_code == 404
+    finally:
+        client.delete(f"/api/sessions/{sid_a}", headers=headers_a)
