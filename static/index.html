@@ -11,8 +11,12 @@
     <!-- Thin Topbar -->
     <header class="topbar">
       <div class="topbar-left">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect width="32" height="32" rx="8" fill="currentColor" />
+          <path d="M9 12h14v12H9zM9 16h14M12 9v5m8-5v5m-7 6h6" fill="none" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
         <span class="brand-name">TaskPilot</span>
-        <span class="topbar-sep" aria-hidden="true">｜</span>
+        <span class="topbar-sep" aria-hidden="true"></span>
         <span id="currentSessionTitle" class="topbar-plan-title">本周计划</span>
       </div>
 
@@ -36,18 +40,25 @@
 
     <!-- Mobile Tab Switcher (对话 / 计划) -->
     <nav class="mobile-tabs" aria-label="手机端视图切换">
-      <button type="button" class="mobile-tab-btn active" data-mobile-tab="chat">对话</button>
-      <button type="button" class="mobile-tab-btn" data-mobile-tab="plan">计划</button>
+      <button type="button" class="mobile-tab-btn active" data-mobile-tab="chat" aria-pressed="true">对话</button>
+      <button type="button" class="mobile-tab-btn" data-mobile-tab="plan" aria-pressed="false">计划</button>
     </nav>
 
     <!-- Main 2-Column Paper Workspace -->
     <div id="workspace" class="workspace mobile-view-chat">
       <!-- Left Column (~38%): Goal Input & Conversation -->
-      <section class="left-pane" aria-label="对话与输入">
+      <section class="left-pane" aria-label="对话规划">
+        <div class="pane-label">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.4-3A7.5 7.5 0 1 1 20 11.5Z" /><path d="M9 11h6m-6 3h4" /></svg>
+          <span>对话规划</span>
+        </div>
         <div id="chatMessages" class="chat-messages hidden"></div>
 
         <div id="composerContainer" class="composer-container is-empty">
-          <h1 id="emptyHeading" class="empty-heading">这周想完成什么？</h1>
+          <div class="goal-intro">
+            <h1 id="emptyHeading" class="empty-heading">这周想完成什么？</h1>
+            <p>写下目标、截止时间和每天能投入的时段。计划生成后，还可以接着聊怎么调整。</p>
+          </div>
 
           <div id="mobilePlanReadyBar" class="mobile-plan-ready hidden">
             <span>计划已生成</span>
@@ -68,7 +79,8 @@
             <textarea
               id="chatInput"
               rows="3"
-              placeholder="写下目标、截止时间和每天有空的时段"
+              aria-label="规划目标"
+              placeholder="例如：周五前交实验报告，每晚 19:00–21:00 有空……"
             ></textarea>
 
             <div class="composer-actions">
@@ -83,10 +95,11 @@
             </div>
           </form>
 
-          <div class="quick-prompts" id="quickPrompts">
-            <button type="button" class="prompt-link" data-prompt="帮我制定一个「5天内完成AI智能体课程作业并准备答辩PPT」的详细任务计划">课程作业与答辩规划</button>
-            <button type="button" class="prompt-link" data-prompt="我下周要考数据库期末考试，帮我安排一个7天复习冲刺计划">7天期末复习计划</button>
-            <button type="button" class="prompt-link" data-prompt="我有3天时间，每天19:00-21:00有空，总计最多6小时，帮我安排核心复习任务">3天晚间6小时冲刺</button>
+          <div class="quick-prompts" id="quickPrompts" role="group" aria-label="从示例开始">
+            <p class="prompt-caption">从示例开始</p>
+            <button type="button" class="prompt-link" data-prompt="帮我制定一个「5天内完成AI智能体课程作业并准备答辩PPT」的详细任务计划"><span>课程作业与答辩</span><span class="prompt-duration">5 天</span></button>
+            <button type="button" class="prompt-link" data-prompt="我下周要考数据库期末考试，帮我安排一个7天复习冲刺计划"><span>期末复习计划</span><span class="prompt-duration">7 天</span></button>
+            <button type="button" class="prompt-link" data-prompt="我有3天时间，每天19:00-21:00有空，总计最多6小时，帮我安排核心复习任务"><span>晚间复习冲刺</span><span class="prompt-duration">3 天 / 6 小时</span></button>
           </div>
         </div>
       </section>
@@ -95,10 +108,11 @@
       <main class="right-pane" aria-label="周计划表">
         <div class="plan-header">
           <div class="plan-title-block">
-            <h2 id="planHeading" class="plan-heading">本周计划</h2>
+            <h2 class="plan-heading">周计划</h2>
+            <p id="planHeading" class="plan-goal hidden"></p>
             <div class="week-nav-bar">
               <span id="planDateRange" class="plan-date-range"></span>
-              <div class="week-nav-btns">
+              <div class="week-nav-btns" role="group" aria-label="周次导航">
                 <button id="prevWeekBtn" type="button" class="week-nav-btn" aria-label="上一周" title="上一周">&lsaquo;</button>
                 <button id="todayWeekBtn" type="button" class="week-nav-btn" title="回到本周">本周</button>
                 <button id="nextWeekBtn" type="button" class="week-nav-btn" aria-label="下一周" title="下一周">&rsaquo;</button>
@@ -135,7 +149,11 @@
 
         <!-- Empty State -->
         <div id="emptyPlanNote" class="empty-plan-note">
-          生成后，日程和待办会显示在这里
+          <div class="empty-plan-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4m10-4v4M3 10h18m-13 4h2m4 0h2m-8 3h2" /></svg>
+          </div>
+          <p class="empty-plan-title">还没有排入日程</p>
+          <p>在对话里写下一个目标，生成后就能在这里查看每天的安排、勾选待办和导出日历。</p>
         </div>
 
         <!-- Schedule & To-Do Content -->

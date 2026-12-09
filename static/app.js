@@ -234,6 +234,7 @@ function updateModeBadge() {
   const provider = detectProviderName(state.settings.baseUrl);
   const label = isLive ? `${provider} · ${state.settings.model}` : "演示模式";
   els.modeBadge.textContent = label;
+  els.modeBadge.classList.toggle("is-live", isLive);
   els.mobileModeStatus.textContent = `当前：${label}`;
 }
 
@@ -261,6 +262,7 @@ function renderWeekStrip(taskDatesSet = new Set()) {
 
   els.planDateRange.textContent = `${String(monday.getMonth() + 1).padStart(2, "0")}/${String(monday.getDate()).padStart(2, "0")} – ${String(sunday.getMonth() + 1).padStart(2, "0")}/${String(sunday.getDate()).padStart(2, "0")}`;
   els.allWeekDaysBtn.classList.toggle("active", state.showAllWeekDays);
+  els.allWeekDaysBtn.setAttribute("aria-pressed", String(state.showAllWeekDays));
 
   els.weekStrip.innerHTML = "";
   for (let i = 0; i < 7; i++) {
@@ -274,15 +276,20 @@ function renderWeekStrip(taskDatesSet = new Set()) {
     const cell = document.createElement("button");
     cell.type = "button";
     cell.className = `week-day-cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${hasTasks ? "has-tasks" : ""}`;
+    cell.setAttribute("aria-pressed", String(isSelected));
+    cell.setAttribute("aria-label", `${iso} ${names[i]}${isToday ? "，今天" : ""}${hasTasks ? "，有日程" : ""}`);
+    if (isToday) cell.setAttribute("aria-current", "date");
     cell.innerHTML = `
-      <span class="week-day-name">${isToday ? "今天" : names[i]}</span>
+      <span class="week-day-name">${names[i]}</span>
       <span class="week-day-num">${String(d.getDate()).padStart(2, "0")}</span>
-      <span class="week-day-dot" aria-hidden="true"></span>
+      <span class="week-day-marker" aria-hidden="true">${isToday ? "今天" : hasTasks ? "有日程" : ""}</span>
     `;
     cell.addEventListener("click", () => {
+      const keepFocus = document.activeElement === cell;
       state.showAllWeekDays = false;
       state.selectedDate = iso;
       renderBoard(state.currentSession?.plan);
+      if (keepFocus) els.weekStrip.children[i].focus({ preventScroll: true });
     });
     els.weekStrip.appendChild(cell);
   }
@@ -494,17 +501,20 @@ function applyBoardVisibility() {
   if (!hasPlan) return;
   els.scheduleSection.classList.toggle("hidden", state.boardView === "todo");
   els.todoSection.classList.toggle("hidden", state.boardView === "schedule");
+  els.planContent.classList.toggle("is-split", state.boardView === "both");
 }
 
 function renderBoard(plan) {
   if (!plan || !Array.isArray(plan.tasks) || plan.tasks.length === 0) {
-    els.planHeading.textContent = "本周计划";
+    els.planHeading.textContent = "";
+    els.planHeading.classList.add("hidden");
     renderWeekStrip(new Set());
     applyBoardVisibility();
     return;
   }
 
-  els.planHeading.textContent = plan.goal || "本周计划";
+  els.planHeading.textContent = plan.goal;
+  els.planHeading.classList.toggle("hidden", !plan.goal);
   applyBoardVisibility();
 
   const todayIso = toIsoDate(new Date());
@@ -601,13 +611,16 @@ function renderBoard(plan) {
           cursorHour = auto.nextCursor;
         }
 
-        const row = document.createElement("div");
+        const row = document.createElement("button");
+        row.type = "button";
         row.className = `schedule-row ${task.status === "done" ? "done" : ""}`;
         row.title = "点击切换完成状态";
+        row.setAttribute("aria-pressed", String(task.status === "done"));
+        row.dataset.taskId = task.id;
         row.innerHTML = `
           <span class="schedule-time">${escapeHtml(slotText)}</span>
           <span class="schedule-task-name">${escapeHtml(task.title)}</span>
-          <span class="schedule-cat-label">${catLabels[task.category] || "限期"}</span>
+          <span class="schedule-cat-label" data-category="${escapeHtml(task.category)}">${catLabels[task.category] || "限期"}</span>
         `;
         row.addEventListener("click", () => updateTaskStatus(task.id, task.status === "done" ? "todo" : "done"));
         groupEl.appendChild(row);
@@ -666,6 +679,7 @@ function renderBoard(plan) {
 
 async function updateTaskStatus(taskId, status) {
   if (!state.currentSessionId) return;
+  const focusedRow = document.activeElement;
   const res = await apiFetch(`/api/sessions/${state.currentSessionId}/tasks/${taskId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -673,8 +687,10 @@ async function updateTaskStatus(taskId, status) {
   });
   if (res.ok) {
     const data = await res.json();
+    const keepFocus = document.activeElement === focusedRow && focusedRow?.dataset.taskId === taskId;
     state.currentSession = data.session;
     renderBoard(state.currentSession.plan);
+    if (keepFocus) els.scheduleBody.querySelector(`[data-task-id="${CSS.escape(taskId)}"]`)?.focus({ preventScroll: true });
   }
 }
 
@@ -810,7 +826,11 @@ function closeSettingsModal() {
 
 function switchMobileTab(tab) {
   state.mobileTab = tab;
-  els.mobileTabs.forEach((b) => b.classList.toggle("active", b.dataset.mobileTab === tab));
+  els.mobileTabs.forEach((button) => {
+    const active = button.dataset.mobileTab === tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
   els.workspace.classList.toggle("mobile-view-chat", tab === "chat");
   els.workspace.classList.toggle("mobile-view-plan", tab === "plan");
 }
@@ -895,7 +915,10 @@ els.mobileSettingsBtn.addEventListener("click", () => {
 els.mobileTabs.forEach((btn) => {
   btn.addEventListener("click", () => switchMobileTab(btn.dataset.mobileTab));
 });
-els.viewPlanMobileBtn.addEventListener("click", () => switchMobileTab("plan"));
+els.viewPlanMobileBtn.addEventListener("click", () => {
+  switchMobileTab("plan");
+  document.querySelector('[data-mobile-tab="plan"]').focus({ preventScroll: true });
+});
 
 els.prevWeekBtn.addEventListener("click", () => {
   state.weekOffset -= 1;
