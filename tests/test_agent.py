@@ -2,14 +2,74 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
+from agent.core import TaskPlanningAgent
 from agent.memory import SessionMemory
+from agent.models import ChatMessage
 from agent.tools import ToolExecutor
 from app import app
+
+
+@pytest.mark.parametrize("repair", [True, False])
+def test_live_replan_checks_open_friday_and_stops_repeated_audits(tmp_path, monkeypatch, repair):
+    now = datetime(2026, 12, 9, 18, 0)
+    monkeypatch.setattr("agent.core._now_shanghai", lambda: now)
+    monkeypatch.setattr("agent.tools._now_shanghai", lambda: now)
+    memory = SessionMemory(tmp_path)
+    session = memory.create_session()
+    executor = ToolExecutor(session, memory.exports_dir)
+    tasks = [
+        {"id": "T1", "title": "考点梳理", "due_date": "2026-12-09", "time_slot": "19:00–20:00", "estimated_hours": 1},
+        {"id": "C1", "title": "周四晚课", "due_date": "2026-12-10", "time_slot": "19:00–22:00", "estimated_hours": 3, "category": "fixed"},
+        {"id": "C2", "title": "周五白天的课", "due_date": "2026-12-11", "time_slot": "10:00–11:30", "estimated_hours": 1.5, "category": "fixed"},
+        {"id": "T2", "title": "SQL 练习", "due_date": "2026-12-12", "time_slot": "19:00–20:00", "estimated_hours": 1},
+        {"id": "E1", "title": "期末考试", "due_date": "2026-12-18", "time_slot": "18:00–20:00", "estimated_hours": 2, "category": "fixed"},
+    ]
+    executor.execute("create_plan", {"goal": "上一版计划", "tasks": tasks})
+    original = session.plan.model_copy(deep=True)
+    session.messages.append(ChatMessage(role="user", content="下周五考数据库，帮我从今晚开始复习。"))
+    proposed_tasks = [dict(task) for task in tasks]
+    if not repair:
+        proposed_tasks[-2].update(due_date="2026-12-11", time_slot="10:00–11:00")
+    tool_calls = [("create_plan", {"goal": "备考", "tasks": proposed_tasks})]
+    if repair:
+        tool_calls.append(("update_task", {"task_id": "T2", "due_date": "2026-12-11", "time_slot": "19:30–20:30"}))
+    tool_calls += [("calculate_workload", {}), ("calculate_workload", {})]
+    requests = []
+
+    def complete(*, messages, **kwargs):
+        requests.append(list(messages))
+        name, arguments = tool_calls[len(requests) - 1]
+        call = SimpleNamespace(id=str(len(requests)), function=SimpleNamespace(name=name, arguments=json.dumps(arguments)))
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=None, tool_calls=[call]))])
+
+    monkeypatch.setattr("agent.core.OpenAI", lambda **kwargs: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete))))
+    reply, trace = TaskPlanningAgent(memory).run_turn(session, "没课的时候都能排出来，晚上六点考试", api_key="test-only")
+
+    assert len(requests) == len(tool_calls)
+    assert "本周五：2026-12-11；下周五：2026-12-18" in requests[0][1]["content"]
+    audits = [step.detail for step in trace if step.name == "Workflow · 3. 工时与冲突校验"]
+    if repair:
+        assert audits[0]["open_evenings"] == [{"date": "2026-12-11", "time_slot": "19:00–20:00"}]
+        assert "2026-12-11" in requests[1][-1]["content"]
+        assert not audits[-1]["open_evenings"]
+        assert not audits[-1]["schedule_conflicts"]
+        by_id = {task.id: task for task in session.plan.tasks}
+        assert (by_id["T2"].due_date, by_id["T2"].time_slot) == ("2026-12-11", "19:30–20:30")
+        assert (by_id["E1"].due_date, by_id["E1"].time_slot) == ("2026-12-18", "18:00–20:00")
+        assert "已更新看板" in reply
+    else:
+        assert audits[-1]["schedule_conflicts"]
+        assert "未保存" in reply
+        assert session.plan == original
 
 
 def test_tool_executor_lifecycle() -> None:

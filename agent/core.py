@@ -27,17 +27,19 @@ SYSTEM_PROMPT = """你是一个专业、务实的「AI 任务规划智能体（T
   - 如果上下文包含 `【已识别为高校教务课表】`：
     1. **先确认周次与规划范围**：如果用户还没说明“当前是第几周”，请先用简短问题确认（例如：`请问本周是学期第几周？本次计划需要覆盖几周（如只排本周，还是本周+下周）？`），以免把已经结课或本周不上的课放进日程。
     2. **严格按周次过滤、并覆盖整个规划时间段**：拿到周次（如第 14 周）和规划范围（如 2 周即第 14–15 周）后，**逐周检查每门课的 `周次` 字段**——某周不上的课（如 `1-9周`）**绝不能放进该周日程**；只在规划时间段内的每一周，把该周实际要上的课设为 `category="fixed"` 写入 `create_plan`（使用对应周的真实日期）。
-- 一旦用户补充了信息，或明确表示“按默认安排/直接排”，立即进入 Stage 2。
+- “没课时都能安排”等答复已确认可用时间：先扣掉固定课，用合理的学习时段，不再反复追问，也不要把所有空闲塞满。
+- 用北京时间的周一到周日对照表解析“本周五/下周五”等日期。用户纠正过的考试日期或时间优先于旧计划；排期从用户指定的开始时间到考试开始前，不把考试日误作复习开始日。
 
 【Stage 2 · 全局统筹重排（多任务协同）】
 - **首次制定计划**：先调用 `get_current_datetime`，再调用 `create_plan`。
 - **已有计划时又新增任务/目标**：**不要把旧任务当成一动不动的死块！** 请综合旧任务与新目标，**重新统筹整份周计划**：
   - `status="done"`（已完成）和 `category="fixed"`（固定事项）保持原日期和时段不动；
   - 其余 `deadline`/`life` 任务可根据新目标的紧急程度和截止日期，灵活调整日期、时段与优先级，统一调用 **`create_plan`** 输出统筹后的完整计划（保留旧任务中未完成项并融入新任务），或在只需局部微调时用 `add_tasks` / `update_task`。
+- 有多天备考且用户确认没课就能学时，优先将复习分散到考试前的可用日期，利用白天有固定课但晚上有空的日期，不要无故跳过早期晚间，把任务扎堆推到后面。已有课的日期仍可在不重叠的时段复习；若有理由留空，在汇报里点明。
 - 每个子任务需包含 `phase`、`category`（`fixed`/`deadline`/`life`）、`priority`、`estimated_hours`、`due_date`、`time_slot`（如 `19:00–21:00`）和 `dependencies`。
 
 【Stage 3 · 冲突与工时校验】
-- 每次创建或重排计划后，必须调用 `calculate_workload` 检查总工时、每日负荷与 `schedule_conflicts`（同日时段重叠）。
+- 系统在每次创建或重排后自动核对工时和冲突；看到校验问题就修正具体任务，不要反复调用同一个检查。
 - 如果发现 `schedule_conflicts` 非空或超出用户硬约束，必须在最终回复前调整时段解决冲突。
 
 【Stage 4 · 统筹汇报与微调引导】
@@ -69,6 +71,7 @@ class TaskPlanningAgent:
             + "\n".join(this_week_lines)
             + "\n下周（周一至周日）日期对照：\n"
             + "\n".join(next_week_lines)
+            + f"\n本周五：{(monday + timedelta(days=4)):%Y-%m-%d}；下周五：{(monday + timedelta(days=11)):%Y-%m-%d}。"
         )
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -144,16 +147,33 @@ class TaskPlanningAgent:
             )
         ]
         step_idx = 2
+        original_plan = session.plan.model_copy(deep=True) if session.plan else None
+        original_title = session.title
+        audit: dict[str, Any] | None = None
+        stagnant_rounds = 0
         nudged_for_tool = False
-        plan_mutated = False
-        workload_checked = False
-        audit_fix_attempts = 0
-        has_daily_budget = bool(
-            re.search(r"小时|\d+(?:\.\d+)?\s*h|\d{1,2}:\d{2}|每天.*?(?:空|小时|分钟|点)|直接|默认|不用问", user_message, re.I)
+        user_text = user_message.partition("\n\n以下是导入文件")[0]
+        flexible_availability = bool(re.search(r"(?:没课|没有课|无课).{0,16}(?:都能|都可|均可|都行|可以)", user_text))
+        has_daily_budget = flexible_availability or bool(
+            re.search(r"小时|\d+(?:\.\d+)?\s*h|\d{1,2}:\d{2}|每天.*?(?:空|小时|分钟|点)|直接|默认|不用问", user_text, re.I)
         )
         planning_intent = bool(
-            re.search(r"计划|安排|规划|任务|增加|添加|加上|复习|考试|完成|修改|推迟|改到|删除|导出", user_message)
+            re.search(r"计划|安排|规划|任务|增加|添加|加上|复习|考试|完成|修改|推迟|改到|删除|导出", user_text)
         )
+
+        def finish(reply: str) -> tuple[str, list[TraceStep]]:
+            if audit and (audit["schedule_conflicts"] or audit["duration_mismatches"]):
+                session.plan = original_plan
+                session.title = original_title
+                reply = "这次排程还有时段重叠或工时超出，未保存这版计划。"
+                if original_plan:
+                    reply += "看板保留的是上一版。"
+                reply += "可展开工具记录查看需要调整的任务。"
+            elif audit and audit.get("open_evenings"):
+                dates = "、".join(slot["date"] for slot in audit["open_evenings"])
+                reply += f"\n\n当前计划仍有可用晚间未排复习：{dates}。"
+            trace.append(TraceStep(step=step_idx, type="answer", name="Workflow · 4. 输出排程结果", detail=reply))
+            return reply, trace
 
         for _ in range(10):
             response = client.chat.completions.create(
@@ -173,53 +193,17 @@ class TaskPlanningAgent:
 
             if not choice.tool_calls:
                 final_text = choice.content or "已完成处理。"
-                is_clarifying_question = ("?" in final_text or "？" in final_text) and not has_daily_budget and len(session.messages) == 0
+                is_clarifying_question = final_text.rstrip().endswith(("?", "？")) and not has_daily_budget
 
-                # Stage 3 auto-audit: if plan was mutated without workload check, run calculate_workload
-                if plan_mutated and not workload_checked:
-                    audit = executor.execute("calculate_workload", {})
-                    workload_checked = True
-                    trace.append(
-                        TraceStep(step=step_idx, type="tool_result", name="Workflow · 3. 工时与冲突校验", detail=audit)
-                    )
-                    step_idx += 1
-                    has_issues = bool(audit.get("schedule_conflicts") or audit.get("duration_mismatches"))
-                    if has_issues and audit_fix_attempts < 2:
-                        audit_fix_attempts += 1
-                        messages.append({"role": "assistant", "content": final_text})
-                        messages.append(
-                            {
-                                "role": "user",
-                                "content": (
-                                    f"系统校验发现排程问题：时段重叠={json.dumps(audit.get('schedule_conflicts', []), ensure_ascii=False)}，"
-                                    f"工时超出时段长度={json.dumps(audit.get('duration_mismatches', []), ensure_ascii=False)}。"
-                                    "请调用 create_plan 或 update_task 修正：错开重叠时段，并把工时超过时段长度的大任务拆分成多天多个子任务（确保每条任务的 estimated_hours <= 其 time_slot 时长）。"
-                                ),
-                            }
-                        )
-                        plan_mutated = False
-                        continue
-
-                # If model skipped tool calls on an explicit planning/edit turn (not a clarifying question), nudge once
-                if not nudged_for_tool and planning_intent and not plan_mutated and not is_clarifying_question:
+                if not nudged_for_tool and planning_intent and audit is None and not is_clarifying_question:
                     nudged_for_tool = True
                     messages.append({"role": "assistant", "content": final_text})
                     messages.append(
-                        {
-                            "role": "user",
-                            "content": (
-                                "请立即调用工具把任务同步到右侧日程与待办看板（已有计划且需要统筹全局时请用 create_plan 合并重排，"
-                                "局部微调可用 update_task / add_tasks）；不要只输出纯文本。"
-                            ),
-                        }
+                        {"role": "user", "content": "若约束已确认并且需要修改计划，请调用工具将调整写入看板。若只是询问或仍缺必要信息，直接回答。"}
                     )
                     continue
 
-                stage_label = "Workflow · 1. 反问确认细节" if is_clarifying_question else "Workflow · 4. 输出统筹方案"
-                trace.append(
-                    TraceStep(step=step_idx, type="answer", name=stage_label, detail="已生成回复")
-                )
-                return final_text, trace
+                return finish(final_text)
 
             # Append assistant message with tool_calls
             messages.append(
@@ -240,14 +224,10 @@ class TaskPlanningAgent:
                 }
             )
 
+            before = session.plan.model_dump(exclude={"created_at", "updated_at"}) if session.plan else None
             for tc in choice.tool_calls:
                 fn_name = tc.function.name
                 fn_args = tc.function.arguments
-                if fn_name in ("create_plan", "add_tasks", "update_task"):
-                    plan_mutated = True
-                    workload_checked = False
-                if fn_name == "calculate_workload":
-                    workload_checked = True
 
                 try:
                     parsed_args = json.loads(fn_args) if fn_args else {}
@@ -283,7 +263,35 @@ class TaskPlanningAgent:
                     }
                 )
 
-        return "已达到单轮最大工具调用步数，请查看右侧任务看板中的最新规划。", trace
+            after = session.plan.model_dump(exclude={"created_at", "updated_at"}) if session.plan else None
+            if before == after:
+                stagnant_rounds += 1
+                if audit is not None and stagnant_rounds >= 2:
+                    break
+                continue
+
+            stagnant_rounds = 0
+            audit = executor.execute("calculate_workload", {"review_evenings": flexible_availability})
+            trace.append(TraceStep(step=step_idx, type="tool_result", name="Workflow · 3. 工时与冲突校验", detail=audit))
+            step_idx += 1
+            findings = {
+                key: audit[key]
+                for key in ("schedule_conflicts", "duration_mismatches", "open_evenings")
+                if audit.get(key)
+            }
+            if findings:
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        f"系统排程校验：{json.dumps(findings, ensure_ascii=False)}。"
+                        "修正重叠或工时超出的问题。若有漏排晚间（open_evenings），把合适的复习任务从较晚日期挪到这些空档，"
+                        "不增加总工时，不动固定事项和已完成任务，也不改变考试截止时间。若需保留某个晚间为空，简短解释原因。"
+                    ),
+                })
+
+        if audit is None:
+            return finish("这次没有生成新的计划，看板没有改动。")
+        return finish(f"已更新看板：共 {audit['total_tasks']} 项安排，合计 {audit['total_hours']} 小时。")
 
     def _extract_constraints(self, text: str) -> dict[str, Any]:
         """Extract days, time_slot, and max_hours constraints from text."""

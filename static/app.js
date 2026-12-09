@@ -527,7 +527,6 @@ function renderBoard(plan) {
     grouped.get(k).push(t);
   });
 
-  // Auto-select a sensible day on initial plan load
   const weekStart = getWeekMonday(state.weekOffset);
   const weekDays = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(weekStart);
@@ -535,46 +534,19 @@ function renderBoard(plan) {
     return toIsoDate(d);
   });
 
-  if (!state.selectedDate || !weekDays.includes(state.selectedDate)) {
-    if (weekDays.includes(todayIso) && grouped.has(todayIso)) {
-      state.selectedDate = todayIso;
-    } else {
-      const firstInWeek = weekDays.find((d) => grouped.has(d));
-      if (firstInWeek) {
-        state.selectedDate = firstInWeek;
-      } else {
-        // If current week has no tasks at all, jump to the week of the earliest scheduled task
-        const firstScheduled = Array.from(taskDatesSet).sort()[0];
-        if (firstScheduled && state.weekOffset === 0) {
-          const targetDate = new Date(`${firstScheduled}T00:00:00`);
-          const curMon = getWeekMonday(0);
-          const diffDays = Math.floor((targetDate - curMon) / 86400000);
-          state.weekOffset = Math.floor(diffDays / 7);
-          state.selectedDate = firstScheduled;
-        } else {
-          state.selectedDate = weekDays.includes(todayIso) ? todayIso : weekDays[0];
-        }
-      }
-    }
+  if (!weekDays.includes(state.selectedDate)) {
+    state.selectedDate = weekDays.includes(todayIso) ? todayIso : weekDays[0];
   }
 
   renderWeekStrip(taskDatesSet);
 
-  const visibleWeekDays = Array.from({ length: 7 }, (_, i) => {
-    const mon = getWeekMonday(state.weekOffset);
-    const d = new Date(mon);
-    d.setDate(mon.getDate() + i);
-    return toIsoDate(d);
-  });
-
-  const datesToRender = state.showAllWeekDays
-    ? visibleWeekDays.filter((d) => grouped.has(d))
-    : [state.selectedDate];
+  const visibleDates = state.showAllWeekDays ? weekDays : [state.selectedDate];
+  const scopedTasks = visibleDates.flatMap((date) => grouped.get(date) || []);
 
   const catLabels = { fixed: "固定", deadline: "限期", life: "生活" };
   els.scheduleBody.innerHTML = "";
 
-  const nonEmptyDates = datesToRender.filter((d) => grouped.has(d));
+  const nonEmptyDates = visibleDates.filter((date) => grouped.has(date));
   if (nonEmptyDates.length === 0) {
     const { weekday, mmdd } = formatDayHeading(state.selectedDate || "");
     const emptyDay = document.createElement("div");
@@ -630,25 +602,28 @@ function renderBoard(plan) {
     });
   }
 
-  // Render To-Do Checklist
-  const total = plan.tasks.length;
-  const done = plan.tasks.filter((t) => t.status === "done").length;
-  const totalHours = plan.tasks.reduce((acc, t) => acc + (Number(t.estimated_hours) || 0), 0);
-  els.todoMetaSummary.textContent = `已完成 ${done}/${total} · 共 ${totalHours.toFixed(1)}h`;
+  const undatedTasks = state.showAllWeekDays ? grouped.get("待排期") || [] : [];
+  const todoTasks = [...scopedTasks, ...undatedTasks];
+  const scopeLabel = state.showAllWeekDays
+    ? (undatedTasks.length ? "本周及待排期" : "本周")
+    : formatDayHeading(state.selectedDate).mmdd;
+  const done = todoTasks.filter((t) => t.status === "done").length;
+  const totalHours = todoTasks.reduce((acc, t) => acc + (Number(t.estimated_hours) || 0), 0);
+  els.todoMetaSummary.textContent = `${scopeLabel} · 已完成 ${done}/${todoTasks.length} · 共 ${totalHours.toFixed(1)}h`;
 
   const filter = els.statusFilter.value;
-  const visible = filter === "all" ? plan.tasks : plan.tasks.filter((t) => t.status === filter);
+  const visible = filter === "all" ? todoTasks : todoTasks.filter((t) => t.status === filter);
   els.todoList.innerHTML = "";
 
   if (visible.length === 0) {
     const emptyEl = document.createElement("div");
     emptyEl.className = "todo-empty-state";
-    const msg = filter === "done" ? "还没有已完成的任务" : "当前筛选下没有任务";
+    const msg = todoTasks.length ? "当前状态下没有任务" : `${scopeLabel}暂无待办`;
     emptyEl.innerHTML = `
-      <span>${msg}</span>
-      <button type="button" class="btn-secondary-sm show-all-todos-btn">查看全部</button>
+      <span>${escapeHtml(msg)}</span>
+      ${todoTasks.length ? '<button type="button" class="btn-secondary-sm show-all-todos-btn">重置状态筛选</button>' : ""}
     `;
-    emptyEl.querySelector(".show-all-todos-btn").addEventListener("click", () => {
+    emptyEl.querySelector(".show-all-todos-btn")?.addEventListener("click", () => {
       els.statusFilter.value = "all";
       renderBoard(state.currentSession?.plan);
     });
@@ -665,7 +640,7 @@ function renderBoard(plan) {
       <div class="todo-row-body">
         <div class="todo-row-top">
           <label for="${escapeHtml(cbId)}" class="todo-row-title todo-row-label">${escapeHtml(task.title)}</label>
-          <span class="todo-row-meta">${escapeHtml(task.due_date || "")} · ${task.estimated_hours}h</span>
+          <span class="todo-row-meta">${escapeHtml(task.due_date || "待排期")} · ${task.estimated_hours}h</span>
         </div>
         ${task.description ? `<div class="todo-row-desc">${escapeHtml(task.description)}</div>` : ""}
       </div>

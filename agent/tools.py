@@ -102,9 +102,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                                 "title": {"type": "string"},
                                 "description": {"type": "string"},
                                 "phase": {"type": "string"},
+                                "category": {"type": "string", "enum": ["fixed", "deadline", "life"]},
                                 "priority": {"type": "string", "enum": ["high", "medium", "low"]},
                                 "estimated_hours": {"type": "number"},
                                 "due_date": {"type": "string"},
+                                "time_slot": {"type": "string"},
                                 "dependencies": {"type": "array", "items": {"type": "string"}},
                             },
                             "required": ["title"],
@@ -119,14 +121,15 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "update_task",
-            "description": "更新当前计划中某个指定任务的状态、优先级、截止日期或内容。",
+            "description": "更新某个任务的状态、日期、起止时段、工时或内容。单个任务的排期冲突优先用此工具修正。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string", "description": "要修改的任务编号，如 T1"},
                     "status": {"type": "string", "enum": ["todo", "in_progress", "done"]},
                     "priority": {"type": "string", "enum": ["high", "medium", "low"]},
-                    "due_date": {"type": "string", "description": "新的截止日期（YYYY-MM-DD）"},
+                    "due_date": {"type": "string", "description": "新的日期（YYYY-MM-DD）"},
+                    "time_slot": {"type": "string", "description": "新的起止时段，如 19:00–20:30"},
                     "title": {"type": "string"},
                     "description": {"type": "string"},
                     "estimated_hours": {"type": "number"},
@@ -459,6 +462,8 @@ class ToolExecutor:
             target.priority = args["priority"]
         if isinstance(args.get("due_date"), str):
             target.due_date = args["due_date"]
+        if isinstance(args.get("time_slot"), str):
+            target.time_slot = args["time_slot"].strip()
         if isinstance(args.get("title"), str) and args["title"].strip():
             target.title = args["title"].strip()
         if isinstance(args.get("description"), str):
@@ -472,7 +477,7 @@ class ToolExecutor:
         self.session.plan.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         return {"ok": True, "updated_task": target.model_dump()}
 
-    def _calculate_workload(self, _: dict[str, Any]) -> dict[str, Any]:
+    def _calculate_workload(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.session.plan is None:
             return {"ok": False, "error": "当前尚未创建任务计划。"}
 
@@ -530,7 +535,7 @@ class ToolExecutor:
             if t.priority == "high" and t.status != "done"
         ]
 
-        return {
+        result = {
             "ok": True,
             "total_tasks": len(tasks),
             "done": done_count,
@@ -544,6 +549,37 @@ class ToolExecutor:
             "duration_mismatches": duration_mismatches,
             "high_priority_pending": high_priority_pending,
         }
+        if args.get("review_evenings"):
+            review_days = {t.due_date for t in tasks if t.category == "deadline" and t.due_date}
+            result["open_evenings"] = self._find_open_evenings(review_days, slots_by_date)
+        return result
+
+    @staticmethod
+    def _find_open_evenings(
+        review_days: set[str], slots_by_date: dict[str, list[tuple[int, int, str, str]]]
+    ) -> list[dict[str, str]]:
+        now = _now_shanghai()
+        last_day = max(review_days, default="")
+        open_evenings = []
+        for offset in range(14):
+            day = (now.date() + timedelta(days=offset)).isoformat()
+            if day >= last_day:
+                break
+            if day in review_days:
+                continue
+
+            cursor = 19 * 60
+            if offset == 0:
+                cursor = max(cursor, ((now.hour * 60 + now.minute + 30) // 30) * 30)
+            evening_end = 22 * 60
+            for start, end, _, _ in sorted(slots_by_date.get(day, [])):
+                if min(start, evening_end) - cursor >= 60:
+                    break
+                cursor = max(cursor, end)
+            if evening_end - cursor >= 60:
+                start_time = f"{cursor // 60:02d}:{cursor % 60:02d}"
+                open_evenings.append({"date": day, "time_slot": f"{start_time}–{cursor // 60 + 1:02d}:{cursor % 60:02d}"})
+        return open_evenings
 
     def _export_plan_markdown(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.session.plan is None:
